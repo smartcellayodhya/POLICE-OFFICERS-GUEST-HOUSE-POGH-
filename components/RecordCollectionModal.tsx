@@ -168,10 +168,11 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
     extractDispatchNoFromNotes(booking.notes) ||
     '-';
 
-  // Live Math
+  // Live Math (GOVT/VIP exempt room rent forces room billable to 0 so Bank+Cash reconciles 100% with Net Total)
+  const isGovtRent = rentPaymentMode === 'GOVT';
   const parsedRent = Number(roomRentInput) || 0;
   // For hourly stays, parsedRent is already the per-room rent for the stay (not multiplied by nights)
-  const totalRoomRent = isHourly ? (parsedRent * numRooms) : (parsedRent * numRooms * stayNights);
+  const totalRoomRent = isGovtRent ? 0 : (isHourly ? (parsedRent * numRooms) : (parsedRent * numRooms * stayNights));
   const parsedFood = Number(foodAmountInput) || 0;
   const parsedExp = Number(expenditureInput) || 0;
   const grossCollection = totalRoomRent + parsedFood;
@@ -185,15 +186,15 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
   const cashFood = foodPaymentMode === 'CASH' ? parsedFood : 0;
   const bankExp = expPaymentMode === 'UPI' ? parsedExp : 0;
   const cashExp = expPaymentMode === 'CASH' ? parsedExp : 0;
-  const netBank = Math.max(0, bankRent + bankFood - bankExp);
-  const netCash = Math.max(0, cashRent + cashFood - cashExp);
+  const netBank = bankRent + bankFood - bankExp;
+  const netCash = cashRent + cashFood - cashExp;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       await onSaveCollection({
-        roomRentPerDay: parsedRent,
+        roomRentPerDay: isGovtRent ? 0 : parsedRent,
         foodAmount: parsedFood,
         expenditure: parsedExp,
         paymentMode: rentPaymentMode,
@@ -218,11 +219,11 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         {/* Fixed Header */}
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between border-b border-amber-500 shrink-0">
@@ -239,8 +240,9 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -301,7 +303,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                       setRentPaymentMode('CASH');
                       setPaymentMode('CASH');
                     }}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       rentPaymentMode === 'CASH'
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -315,7 +317,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                       setRentPaymentMode('UPI');
                       setPaymentMode('UPI');
                     }}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       rentPaymentMode === 'UPI'
                         ? 'bg-blue-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -329,7 +331,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                       setRentPaymentMode('GOVT');
                       setPaymentMode('GOVT');
                     }}
-                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       rentPaymentMode === 'GOVT'
                         ? 'bg-purple-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -345,15 +347,20 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                 <input
                   type="number"
                   min="0"
-                  required
-                  value={roomRentInput}
+                  required={!isGovtRent}
+                  disabled={isGovtRent}
+                  value={isGovtRent ? '0' : roomRentInput}
                   onChange={(e) => setRoomRentInput(e.target.value)}
                   placeholder={language === 'hi' ? 'दैनिक कमरा दर (उदा. 500)' : 'Enter room rent per day'}
-                  className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900"
+                  className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900 disabled:bg-purple-50 disabled:text-purple-800"
                 />
               </div>
 
-              {parsedRent > 0 && (
+              {isGovtRent ? (
+                <div className="text-[11px] font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200 inline-block">
+                  {language === 'hi' ? 'शासकीय / निःशुल्क प्रवास: कमरा किराया ₹0' : 'Govt / Complimentary Stay: Room Rent ₹0'}
+                </div>
+              ) : parsedRent > 0 && (
                 <div className="text-[11px] font-mono font-semibold text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block">
                   {isHourly
                     ? (hourlyRate > 0 && parsedRent === hourlyRate * stayHours

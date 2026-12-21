@@ -61,28 +61,30 @@ export function getLocalBankBalance(): BankBalanceRecord {
   }
 }
 
-export function saveLocalBankBalance(record: BankBalanceRecord): void {
+export function saveLocalBankBalance(record: BankBalanceRecord, skipHistoryAppend: boolean = false): void {
   if (typeof window === 'undefined') return;
   try {
     const updated = {
       ...record,
       id: SINGLETON_BANK_BALANCE_ID,
-      updated_at: new Date().toISOString(),
+      updated_at: record.updated_at || new Date().toISOString(),
     };
     localStorage.setItem(STORAGE_KEY_RECORD, JSON.stringify(updated));
 
-    // Also append to audit history
-    const history = getLocalBankBalanceHistory();
-    const historyItem: BankBalanceHistoryItem = {
-      id: 'bb_hist_' + Date.now(),
-      amount: record.current_balance,
-      as_of_date: record.as_of_date,
-      notes: record.notes,
-      updated_by: record.updated_by || 'Admin',
-      timestamp: new Date().toISOString(),
-    };
-    const newHistory = [historyItem, ...history.slice(0, 19)]; // Keep latest 20
-    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(newHistory));
+    if (!skipHistoryAppend) {
+      // Also append to audit history
+      const history = getLocalBankBalanceHistory();
+      const historyItem: BankBalanceHistoryItem = {
+        id: 'bb_hist_' + Date.now(),
+        amount: record.current_balance,
+        as_of_date: record.as_of_date,
+        notes: record.notes,
+        updated_by: record.updated_by || 'Admin',
+        timestamp: updated.updated_at,
+      };
+      const newHistory = [historyItem, ...history.slice(0, 19)]; // Keep latest 20
+      localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(newHistory));
+    }
 
     // Dispatch custom event for real-time reactive sync across components
     window.dispatchEvent(new CustomEvent(BANK_BALANCE_CHANGE_EVENT, { detail: updated }));
@@ -148,10 +150,7 @@ export async function saveServerBankBalance(record: BankBalanceRecord): Promise<
   error?: string;
   data?: BankBalanceRecord;
 }> {
-  // 1. Immediately save to local storage for zero-lag response
-  saveLocalBankBalance(record);
-
-  // 2. Synchronize with server and Supabase database
+  // 1. Synchronize with server and Supabase database first so errors are never masked
   try {
     const token = typeof window !== 'undefined' ? localStorage.getItem('pogh_auth_token') : null;
     const res = await fetch('/api/bank-balance', {
@@ -167,24 +166,36 @@ export async function saveServerBankBalance(record: BankBalanceRecord): Promise<
     if (res.ok && result.success && result.synced) {
       const syncedRecord: BankBalanceRecord = {
         ...record,
+        ...(result.data || {}),
         id: SINGLETON_BANK_BALANCE_ID,
         updated_at: result.data?.updated_at || new Date().toISOString(),
       };
-      saveLocalBankBalance(syncedRecord);
+      // Append single history entry cleanly once synced
+      saveLocalBankBalance(syncedRecord, false);
       return { success: true, synced: true, data: syncedRecord };
     }
 
+    if (res.status === 401 || res.status === 403) {
+      return {
+        success: false,
+        synced: false,
+        error: result.error || 'बैंक बैलेंस संशोधित करने का अधिकार नहीं है (Unauthorized)',
+      };
+    }
+
     return {
-      success: true,
+      success: false,
       synced: false,
       tableMissing: result.tableMissing || false,
       error: result.error || 'सर्वर पर सिंक नहीं हो सका',
     };
   } catch (err: any) {
+    // Offline fallback only when network request throws
+    saveLocalBankBalance(record, false);
     return {
       success: true,
       synced: false,
-      error: err.message || 'नेटवर्क समस्या के कारण सिंक नहीं हुआ',
+      error: err.message || 'नेटवर्क समस्या के कारण केवल लोकल स्तर पर सेव हुआ',
     };
   }
 }

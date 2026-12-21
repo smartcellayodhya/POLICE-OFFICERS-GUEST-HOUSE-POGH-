@@ -83,10 +83,10 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
     return { total, pending, approved, rejected };
   }, [requests]);
 
-  // Filtered requests
+  // Filtered requests (bypass PENDING restriction when actively searching so historical/resolved requests show immediately)
   const filteredRequests = useMemo(() => {
     return requests.filter((r) => {
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (!searchTerm.trim() && statusFilter !== 'ALL' && r.status !== statusFilter) return false;
 
       if (searchTerm.trim()) {
         const query = searchTerm.toLowerCase();
@@ -111,22 +111,22 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
     const fullPhone = cleanMobile.startsWith('91') ? cleanMobile : `91${cleanMobile}`;
 
     if (req.status === 'APPROVED') {
-      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH) अयोध्या*\n\n` +
+      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
         ` सादर प्रणाम श्री ${req.guest_name} जी,\n` +
-        `आपके द्वारा POGH अयोध्या में कमरा आरक्षण हेतु दिया गया अनुरोध संख्या *${req.request_number}* स्वीकृत कर लिया गया है।\n\n` +
+        `आपके द्वारा POGH AYD अयोध्या में कमरा आरक्षण हेतु दिया गया अनुरोध संख्या *${req.request_number}* स्वीकृत कर लिया गया है।\n\n` +
         `📅 आगमन तिथि: ${formatToDisplayDate(req.check_in_date)} (${req.check_in_time || '12:00 PM'})\n` +
         `📅 प्रस्थान तिथि: ${formatToDisplayDate(req.check_out_date)} (${req.check_out_time || '12:00 PM'})\n` +
         `🏛️ आवंटित कक्ष: ${req.approved_suits && req.approved_suits.length > 0 ? req.approved_suits.map((s) => s.replace(/suit_/i, 'Suite ').replace(/^suit\s*/i, 'Suite ')).join(', ') : 'Suite Allocated'}\n\n` +
         `कृपया आगमन पर गेस्ट हाउस काउंटर पर संपर्क करें।\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     } else if (req.status === 'REJECTED') {
-      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH) अयोध्या*\n\n` +
+      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
         `सादर प्रणाम श्री ${req.guest_name} जी,\n` +
-        `आपके द्वारा POGH अयोध्या में कमरा आरक्षण अनुरोध संख्या *${req.request_number}* की समीक्षा की गई।\n\n` +
+        `आपके द्वारा POGH AYD अयोध्या में कमरा आरक्षण अनुरोध संख्या *${req.request_number}* की समीक्षा की गई।\n\n` +
         `खेद सहित सूचित करना है कि ${req.rejection_reason || 'कमरे उपलब्ध न होने / प्रशासनिक कारणों'} से आपका अनुरोध इस बार स्वीकार नहीं किया जा सका। असुविधा के लिए खेद है।\n\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     } else {
-      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH) अयोध्या*\n\n` +
+      msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
         `सादर प्रणाम श्री ${req.guest_name} जी,\n` +
         `आपका कमरा आरक्षण अनुरोध संख्या *${req.request_number}* प्राप्त हो गया है और वर्तमान में समीक्षाधीन है। निर्णय होते ही आपको सूचित किया जाएगा।\n\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;

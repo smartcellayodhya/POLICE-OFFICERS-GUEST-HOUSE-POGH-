@@ -3,10 +3,19 @@ import { verifyServerCredentials, createSessionToken, setAuthCookie } from '@/li
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { username, password } = body;
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, error: 'Invalid JSON request body' },
+        { status: 400 }
+      );
+    }
 
-    if (!username || !password) {
+    const { username, password } = body || {};
+
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password.trim()) {
       return NextResponse.json(
         { success: false, error: 'Username and password are required' },
         { status: 400 }

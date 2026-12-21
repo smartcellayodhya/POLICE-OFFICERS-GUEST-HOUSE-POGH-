@@ -1,24 +1,7 @@
 import { Booking } from './types';
-import { formatToDisplayDate, calculateStayNights } from './dateUtils';
-import {
-  extractGroupIdFromNotes,
-  cleanNotesText,
-  extractCheckInDateFromNotes,
-  extractCheckOutDateFromNotes,
-  extractRatePerRoomFromNotes,
-  extractPaymentModeFromNotes,
-  extractCollectedByFromNotes,
-  isHourlyBooking,
-  extractStayHoursFromNotes,
-  extractHourlyRateFromNotes,
-  calculateBookingRent,
-  calculateBookingFoodAmount,
-  calculateBookingExpenditure,
-  calculateBookingNetCollection,
-  getAllocatedSuiteNames,
-  getMaxSuiteRate,
-} from './bookingUtils';
-import { sanitizeExcelCell } from './excel';
+import { formatToDisplayDate } from './dateUtils';
+import { cleanNotesText } from './bookingUtils';
+import { sanitizeExcelCell, normalizeToStayExportItems } from './excel';
 
 /**
  * Neutralizes CSV Formula Injection (CWE-1236) and safely escapes quotes.
@@ -31,13 +14,15 @@ function formatCsvCell(val: any): string {
   return `"${escaped}"`;
 }
 
-export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhya_Bookings.csv') {
+export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_AYD_Bookings.csv') {
   if (!bookings || bookings.length === 0) {
     alert('एक्सपोर्ट करने के लिए कोई रिकॉर्ड उपलब्ध नहीं है।');
     return;
   }
 
-  // Column Headers in Hindi
+  // Group multi-day rows consistently via normalizeToStayExportItems to eliminate duplicate rows and keep numeric amounts clean
+  const items = normalizeToStayExportItems(bookings, 'hi');
+
   const headers = [
     'पत्रांक / संदर्भ सं०',
     'आगमन तिथि (Check-In)',
@@ -47,7 +32,7 @@ export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhy
     'मोबाइल नंबर',
     'संदर्भ (रेफरेंस)',
     'आरक्षित सूट',
-    'प्रति रूम किराया (₹)',
+    'कक्ष संख्या',
     'कमरा किराया (₹)',
     'खान-पान संग्रह (₹)',
     'व्यय / खर्च (₹)',
@@ -59,63 +44,26 @@ export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhy
     'विशेष विवरण (रिमार्क्स)',
   ];
 
-  const rows = bookings.map((b) => {
-    const refNo = b.group_id || extractGroupIdFromNotes(b.notes) || `POGH-${b.id.slice(0, 4)}`;
-    const suits = getAllocatedSuiteNames(b);
-
-    const isHourly = isHourlyBooking(b);
-    const stayHours = extractStayHoursFromNotes(b.notes) || (b.stay_hours ? Number(b.stay_hours) : 2);
-    const hourlyRate = extractHourlyRateFromNotes(b.notes) || (b.hourly_rate ? Number(b.hourly_rate) : undefined);
-
-    const numRooms = suits.length || 1;
-    const notesCin = extractCheckInDateFromNotes(b.notes);
-    const notesCout = extractCheckOutDateFromNotes(b.notes);
-    const checkIn = notesCin || b.booking_date;
-    const checkOut = notesCout || b.booking_date;
-    const stayNights = isHourly ? 1 : calculateStayNights(checkIn, checkOut);
-
-    const metaRate = extractRatePerRoomFromNotes(b.notes);
-    const suitRate = getMaxSuiteRate(b);
-    const perRoomRent = metaRate > 0 ? metaRate : (suitRate > 1 ? suitRate : Number(b.total_amount) || 0);
-    
-    // Authoritative consistent financial calculation
-    const totalRent = calculateBookingRent(b);
-    const foodAmount = calculateBookingFoodAmount(b);
-    const expenditure = calculateBookingExpenditure(b);
-    const netCollection = calculateBookingNetCollection(b);
-    const paymentMode = extractPaymentModeFromNotes(b.notes) || b.payment_mode || (netCollection > 0 ? 'CASH' : '-');
-    const collectedBy = extractCollectedByFromNotes(b.notes) || b.collected_by || '-';
-    const cleanedNotes = cleanNotesText(b.notes);
-
-    return [
-      formatCsvCell(refNo),
-      formatCsvCell(formatToDisplayDate(checkIn)),
-      formatCsvCell(formatToDisplayDate(checkOut)),
-      formatCsvCell(
-        isHourly
-          ? `अल्पकालिक (${stayHours} घंटे: ${b.check_in_time || '10:00'}-${b.check_out_time || '14:00'})`
-          : `${stayNights} दिन`
-      ),
-      formatCsvCell(b.guest_name),
-      formatCsvCell(b.mobile_number),
-      formatCsvCell(b.reference || '-'),
-      formatCsvCell(suits.join(', ')),
-      formatCsvCell(
-        isHourly && hourlyRate
-          ? `₹${hourlyRate}/घंटा`
-          : (perRoomRent > 0 ? `₹${perRoomRent}` : 'As per applicable')
-      ),
-      formatCsvCell(totalRent > 0 ? `₹${totalRent}` : 'As per applicable'),
-      formatCsvCell(foodAmount > 0 ? `₹${foodAmount}` : 0),
-      formatCsvCell(expenditure > 0 ? `₹${expenditure}` : 0),
-      formatCsvCell(netCollection > 0 ? `₹${netCollection}` : 0),
-      formatCsvCell(paymentMode),
-      formatCsvCell(collectedBy),
-      formatCsvCell(b.meal_type_status || 'PAID'),
-      formatCsvCell(b.status || 'CONFIRMED'),
-      formatCsvCell(cleanedNotes),
-    ].join(',');
-  });
+  const rows = items.map((item) => [
+    formatCsvCell(item.groupId),
+    formatCsvCell(formatToDisplayDate(item.checkInDate)),
+    formatCsvCell(formatToDisplayDate(item.checkOutDate)),
+    formatCsvCell(item.isHourly ? `अल्पकालिक (${item.stayHours || 4} घंटे)` : `${item.stayNights} दिन`),
+    formatCsvCell(item.guestName),
+    formatCsvCell(item.mobileNumber),
+    formatCsvCell(item.reference || '-'),
+    formatCsvCell(item.suits.join(', ')),
+    formatCsvCell(item.roomsCount),
+    formatCsvCell(item.totalRent),
+    formatCsvCell(item.foodAmount),
+    formatCsvCell(item.expenditure),
+    formatCsvCell(item.netCollection),
+    formatCsvCell(item.paymentMode),
+    formatCsvCell(item.collectedBy),
+    formatCsvCell(item.mealStatus),
+    formatCsvCell(item.status),
+    formatCsvCell(cleanNotesText(item.notes) || '-'),
+  ].join(','));
 
   // UTF-8 BOM (\uFEFF) ensures Excel opens Hindi / Devanagari characters cleanly without encoding errors
   const csvContent = '\uFEFF' + [headers.map(formatCsvCell).join(','), ...rows].join('\r\n');
@@ -128,5 +76,5 @@ export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhy
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

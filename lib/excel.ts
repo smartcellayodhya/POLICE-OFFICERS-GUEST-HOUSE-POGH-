@@ -1,30 +1,30 @@
 import { Booking } from './types';
-import { formatToDisplayDate, calculateStayNights } from './dateUtils';
+import { formatToDisplayDate, formatToISODate, calculateStayNights } from './dateUtils';
 import {
   extractGroupIdFromNotes,
   extractDispatchNoFromNotes,
   cleanNotesText,
   extractCheckInDateFromNotes,
   extractCheckOutDateFromNotes,
-  extractRatePerRoomFromNotes,
-  extractFoodAmountFromNotes,
-  extractExpenditureFromNotes,
+  calculateBookingFoodAmount,
+  calculateBookingExpenditure,
   extractPaymentModeFromNotes,
   extractCollectedByFromNotes,
   calculateBookingRent,
   getBookingSuitsList,
+  getAllocatedSuiteNames,
   isHourlyBooking,
   extractStayHoursFromNotes,
-  extractHourlyRateFromNotes,
 } from './bookingUtils';
 
 /**
- * Neutralizes CSV/Excel Formula Injection (CWE-1236).
- * Prepend single quote (') if string starts with dangerous formula characters (=, +, -, @, \t, \r).
+ * Neutralizes CSV/Excel Formula Injection (CWE-1236) while keeping standalone '-' placeholders clean.
+ * Prepend single quote (') if string starts with dangerous formula characters (=, +, @, \t, \r, or non-placeholder -).
  */
 export function sanitizeExcelCell(val: any): any {
   if (typeof val !== 'string') return val;
   const trimmed = val.trim();
+  if (!trimmed || trimmed === '-') return val;
   if (/^[=+\-@\t\r]/.test(trimmed)) {
     return `'${val}`;
   }
@@ -61,21 +61,27 @@ export interface StayExportItem {
  * Normalizes either raw Bookings[] or pre-grouped Stays into unique, deduplicated StayExportItem[].
  * Guarantees zero duplicate rows and zero duplicate billing in Excel.
  */
-function normalizeToStayExportItems(input: any[]): StayExportItem[] {
+export function normalizeToStayExportItems(input: any[], lang: 'hi' | 'en' = 'en'): StayExportItem[] {
   if (!input || input.length === 0) return [];
 
   // If input already contains pre-grouped stays (from BookingsTable)
   if (input[0] && ('primaryBooking' in input[0] || 'stayNights' in input[0])) {
     return input.map((stay: any) => {
       const primary: Booking = stay.primaryBooking || stay;
-      const suits: string[] = Array.isArray(stay.suits) ? stay.suits : getBookingSuitsList(primary);
+      const suits: string[] =
+        lang === 'en'
+          ? getAllocatedSuiteNames(primary)
+          : Array.isArray(stay.suits) && stay.suits.length > 0
+          ? stay.suits
+          : getBookingSuitsList(primary);
+      const isCancelled = (stay.status || primary.status) === 'CANCELLED';
       const roomsCount = suits.length || 1;
       const stayNights = Number(stay.stayNights) || 1;
-      const totalRent = Number(stay.totalRent) || 0;
-      const foodAmount = Number(stay.foodAmount) || 0;
-      const expenditure = Number(stay.expenditure) || 0;
+      const totalRent = isCancelled ? 0 : (Number(stay.totalRent) || 0);
+      const foodAmount = isCancelled ? 0 : (Number(stay.foodAmount) || 0);
+      const expenditure = isCancelled ? 0 : (Number(stay.expenditure) || 0);
       const gross = totalRent + foodAmount;
-      const netCollection = gross <= 0 ? 0 : Math.max(0, gross - expenditure);
+      const netCollection = isCancelled || gross <= 0 ? 0 : Math.max(0, gross - expenditure);
 
       return {
         id: primary.id,
@@ -87,7 +93,7 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
         guestName: stay.guestName || primary.guest_name,
         mobileNumber: stay.mobileNumber || primary.mobile_number,
         reference: stay.reference || primary.reference || '-',
-        suits,
+        suits: suits.length > 0 ? suits : [lang === 'en' ? 'Suite 1' : 'सूट 1'],
         roomsCount,
         perRoomRent: roomsCount > 0 && stayNights > 0 ? Math.round(totalRent / (roomsCount * stayNights)) : totalRent,
         totalRent,
@@ -117,29 +123,46 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
 
   const items: StayExportItem[] = [];
 
-  groupMap.forEach((dayBookings, gKey) => {
+  groupMap.forEach((dayBookings) => {
     dayBookings.sort((a, b) => a.booking_date.localeCompare(b.booking_date));
     const primary = dayBookings[0];
     const isHourly = isHourlyBooking(primary);
+    const isCancelled = (primary.status || '').toUpperCase() === 'CANCELLED';
 
     const notesCin = extractCheckInDateFromNotes(primary.notes);
     const notesCout = extractCheckOutDateFromNotes(primary.notes);
     const checkInDate = notesCin || dayBookings[0].booking_date;
-    const checkOutDate = notesCout || dayBookings[dayBookings.length - 1].booking_date;
+    let checkOutDate = notesCout || dayBookings[dayBookings.length - 1].booking_date;
+    if (!isHourly && !notesCout) {
+      const coutD = new Date(checkOutDate + 'T00:00:00');
+      if (!isNaN(coutD.getTime())) {
+        coutD.setDate(coutD.getDate() + 1);
+        checkOutDate = formatToISODate(coutD);
+      }
+    }
     const stayNights = isHourly ? 1 : Math.max(dayBookings.length, calculateStayNights(checkInDate, checkOutDate));
 
     const suitSet = new Set<string>();
     let totalRent = 0;
-    let foodAmount = extractFoodAmountFromNotes(primary.notes) || Number(primary.food_amount) || 0;
-    let expenditure = extractExpenditureFromNotes(primary.notes) || Number(primary.expenditure) || 0;
-    let paymentMode = primary.payment_mode || extractPaymentModeFromNotes(primary.notes) || '';
+    let foodAmount = isCancelled ? 0 : calculateBookingFoodAmount(primary);
+    let expenditure = isCancelled ? 0 : calculateBookingExpenditure(primary);
+    let paymentMode = primary.payment_mode || (primary.notes ? extractPaymentModeFromNotes(primary.notes) : '') || '';
     let collectedBy = primary.collected_by || extractCollectedByFromNotes(primary.notes) || '';
 
     dayBookings.forEach((b) => {
-      getBookingSuitsList(b).forEach((s) => suitSet.add(s));
+      const list = lang === 'en' ? getAllocatedSuiteNames(b) : getBookingSuitsList(b);
+      list.forEach((s) => suitSet.add(s));
       totalRent += calculateBookingRent(b);
-      if (!paymentMode && (b.payment_mode || extractPaymentModeFromNotes(b.notes))) {
-        paymentMode = b.payment_mode || extractPaymentModeFromNotes(b.notes) || '';
+      if (!isCancelled && foodAmount === 0) {
+        const f = calculateBookingFoodAmount(b);
+        if (f > 0) foodAmount = f;
+      }
+      if (!isCancelled && expenditure === 0) {
+        const e = calculateBookingExpenditure(b);
+        if (e > 0) expenditure = e;
+      }
+      if (!paymentMode && (b.payment_mode || b.notes)) {
+        paymentMode = b.payment_mode || (b.notes ? extractPaymentModeFromNotes(b.notes) : '') || '';
       }
       if (!collectedBy && (b.collected_by || extractCollectedByFromNotes(b.notes))) {
         collectedBy = b.collected_by || extractCollectedByFromNotes(b.notes) || '';
@@ -149,7 +172,7 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
     const suits = Array.from(suitSet).sort();
     const roomsCount = suits.length || 1;
     const gross = totalRent + foodAmount;
-    const netCollection = gross <= 0 ? 0 : Math.max(0, gross - expenditure);
+    const netCollection = isCancelled || gross <= 0 ? 0 : Math.max(0, gross - expenditure);
 
     items.push({
       id: primary.id,
@@ -161,14 +184,14 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
       guestName: primary.guest_name,
       mobileNumber: primary.mobile_number,
       reference: primary.reference || '-',
-      suits: suits.length > 0 ? suits : ['Suite 1'],
+      suits: suits.length > 0 ? suits : [lang === 'en' ? 'Suite 1' : 'सूट 1'],
       roomsCount,
       perRoomRent: roomsCount > 0 && stayNights > 0 ? Math.round(totalRent / (roomsCount * stayNights)) : totalRent,
       totalRent,
       foodAmount,
       expenditure,
       netCollection,
-      paymentMode: paymentMode || (netCollection > 0 ? 'CASH' : '-'),
+      paymentMode: netCollection > 0 ? (paymentMode || 'CASH') : (paymentMode && ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(paymentMode.toUpperCase()) ? paymentMode : '-'),
       collectedBy: collectedBy || '-',
       mealStatus: primary.meal_type_status || 'PAID',
       status: primary.status || 'CONFIRMED',
@@ -183,7 +206,7 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
 
 /**
  * Exports bookings / stays to formatted Excel spreadsheet.
- * Matches the official Police Officers Guest House (POGH) PDF register format with summary totals.
+ * Matches the official Police Officers Guest House (POGH AYD) PDF register format with summary totals.
  */
 export async function exportBookingsToExcel(
   bookingsOrStays: any[],
@@ -196,7 +219,7 @@ export async function exportBookingsToExcel(
   }
 
   const XLSX = await import('xlsx');
-  const items = normalizeToStayExportItems(bookingsOrStays);
+  const items = normalizeToStayExportItems(bookingsOrStays, lang);
 
   let grandTotalRent = 0;
   let grandTotalFood = 0;
@@ -205,13 +228,27 @@ export async function exportBookingsToExcel(
   let grandTotalNights = 0;
   let grandTotalRooms = 0;
 
+  const translatePaymentModeHi = (mode: string) => {
+    const m = (mode || '').toUpperCase();
+    if (!m || m === '-') return '-';
+    if (m === 'CASH') return 'नकद';
+    if (m === 'ONLINE' || m === 'UPI') return 'ऑनलाइन/यूपीआई';
+    if (m === 'BANK' || m === 'NETBANKING' || m === 'CARD' || m === 'CHEQUE') return 'बैंक/कार्ड';
+    if (m === 'GOVT' || m === 'VIP' || m === 'FREE' || m === 'COMPLIMENTARY') return 'शासकीय/वीआईपी';
+    if (m === 'MIXED') return 'मिश्रित (नकद+बैंक)';
+    return mode;
+  };
+
   const rows: Record<string, any>[] = items.map((item, idx) => {
-    grandTotalRent += item.totalRent;
-    grandTotalFood += item.foodAmount;
-    grandTotalExp += item.expenditure;
-    grandTotalNet += item.netCollection;
-    grandTotalNights += item.stayNights;
-    grandTotalRooms += item.roomsCount;
+    const isCancelled = item.status === 'CANCELLED';
+    if (!isCancelled) {
+      grandTotalRent += item.totalRent;
+      grandTotalFood += item.foodAmount;
+      grandTotalExp += item.expenditure;
+      grandTotalNet += item.netCollection;
+      grandTotalNights += item.stayNights;
+      grandTotalRooms += item.roomsCount;
+    }
 
     let mealLabel = lang === 'hi' ? 'सशुल्क' : 'Paid';
     if (item.mealStatus === 'COMPLIMENTARY') mealLabel = lang === 'hi' ? 'शासकीय / वीआईपी' : 'Complimentary';
@@ -225,7 +262,7 @@ export async function exportBookingsToExcel(
     else if (item.status === 'CANCELLED') statusLabel = lang === 'hi' ? 'निरस्त' : 'Cancelled';
     else if (item.status === 'MAINTENANCE') statusLabel = lang === 'hi' ? 'मरम्मत ब्लॉक' : 'Maintenance';
 
-    const payModeHindi = item.paymentMode === 'CASH' ? 'नकद' : (item.paymentMode === 'ONLINE' || item.paymentMode === 'UPI' ? 'ऑनलाइन/यूपीआई' : item.paymentMode);
+    const payModeHindi = translatePaymentModeHi(item.paymentMode);
 
     if (lang === 'hi') {
       return {

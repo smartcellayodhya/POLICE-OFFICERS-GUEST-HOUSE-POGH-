@@ -24,6 +24,8 @@ import {
   Clock,
   Plus,
   Timer,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 
 import { useLanguage } from '@/lib/languageContext';
@@ -37,8 +39,7 @@ interface RoomMatrixProps {
   onQuickBook?: (dateStr: string, suitKey: string) => void;
   onSelectBooking: (booking: Booking) => void;
   onOpenRecordCollection?: (booking: Booking) => void;
-  onUpdateStatus?: (booking: Booking, newStatus: BookingStatus) => Promise<void>;
-  onCancelBooking?: (booking: Booking) => void;
+  onUpdateStatus?: (booking: Booking, newStatus: BookingStatus, updateAllDates?: boolean, extraUpdates?: Partial<Booking>) => Promise<void>;
 }
 
 export const RoomMatrix: React.FC<RoomMatrixProps> = ({
@@ -51,7 +52,6 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
   onSelectBooking,
   onOpenRecordCollection,
   onUpdateStatus,
-  onCancelBooking,
 }) => {
   const { language, t } = useLanguage();
   const todayStr = formatToISODate(new Date());
@@ -174,7 +174,6 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
 
           {/* Custom Styled Date Picker with Solid Bright Golden Calendar Button */}
           <div
-            onClick={handleOpenCalendar}
             className="relative flex items-center bg-slate-900 rounded-xl border border-amber-500/60 hover:border-amber-400 pl-3 pr-1 py-1 gap-2 cursor-pointer shadow-sm hover:shadow transition group"
             title={language === 'hi' ? 'कैलेंडर खोलें' : 'Open Calendar'}
           >
@@ -406,6 +405,36 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                       )}
                     </div>
 
+                    {/* Direct Check-In / Check-Out Shortcut */}
+                    {(isAdmin || isOperator) && onUpdateStatus && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextStatus: BookingStatus = isInHouse ? 'CHECKED_OUT' : 'CHECKED_IN';
+                          const confirmText =
+                            language === 'hi'
+                              ? `${formatGuestDisplayName(booking.guest_name)} (${suit.name}) को ${isInHouse ? 'चेक-आउट' : 'चेक-इन'} दर्ज करें?`
+                              : `Mark ${formatGuestDisplayName(booking.guest_name)} (${suit.name}) as ${isInHouse ? 'Checked-Out' : 'Checked-In'}?`;
+                          if (window.confirm(confirmText)) {
+                            onUpdateStatus(booking, nextStatus, true);
+                          }
+                        }}
+                        className={`w-full h-7 rounded-lg text-[10px] sm:text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs ${
+                          isInHouse
+                            ? 'bg-slate-800 hover:bg-slate-900 text-amber-300'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
+                      >
+                        {isInHouse ? <LogOut className="w-3 h-3 shrink-0" /> : <LogIn className="w-3 h-3 shrink-0" />}
+                        <span className="truncate">
+                          {isInHouse
+                            ? (language === 'hi' ? 'चेक-आउट करें' : 'Check-Out')
+                            : (language === 'hi' ? 'चेक-इन करें' : 'Check-In')}
+                        </span>
+                      </button>
+                    )}
+
                     {/* If hourly, allow booking remaining hours on same day */}
                     {isHourly && isAdmin && onQuickBook && (
                       <button
@@ -478,8 +507,8 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
       </div>
 
       {/* Legend Footer */}
-      <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between text-xs text-slate-600 gap-3">
-        <div className="flex items-center gap-4">
+      <div className="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between text-xs text-slate-600 gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-emerald-500" />
             <span>{t('available')}</span>

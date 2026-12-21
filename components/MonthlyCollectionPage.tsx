@@ -7,6 +7,7 @@ import {
   calculateBookingRent,
   getBookingRoomsCount,
   getBookingSuitsList,
+  getAllocatedSuiteNames,
   extractDispatchNoFromNotes,
   extractGroupIdFromNotes,
   calculateBookingFoodAmount,
@@ -112,7 +113,9 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
   // Map of groupId -> primary bookingId that carries the food & expenditure for the stay
   const primaryGroupMap = useMemo(() => {
     const map: Record<string, string> = {};
-    const sorted = [...bookings].sort((a, b) => (a.booking_date || '').localeCompare(b.booking_date || ''));
+    const sorted = [...bookings]
+      .filter((b) => b.status !== 'CANCELLED')
+      .sort((a, b) => (a.booking_date || '').localeCompare(b.booking_date || ''));
     for (const b of sorted) {
       const ref = b.group_id || extractGroupIdFromNotes(b.notes);
       if (ref && !map[ref]) {
@@ -406,6 +409,17 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       Object.fromEntries(Object.entries(row).map(([k, v]) => [k, sanitizeExcelCell(v)]))
     );
     const summaryWs = XLSX.utils.json_to_sheet(sanitizedSummaryRows);
+    summaryWs['!cols'] = [
+      { wch: 24 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 20 },
+      { wch: 22 },
+    ];
     XLSX.utils.book_append_sheet(wb, summaryWs, language === 'hi' ? 'माह-वार सारांश' : 'Monthly Summary');
 
     // Sheet 2: All Active Bookings Details
@@ -414,7 +428,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       const monthLabel = formatMonthKey(m.monthKey, language === 'hi' ? 'hi' : 'en');
       m.bookings.forEach((b) => {
         const dispatchNo = b.dispatch_no || extractDispatchNoFromNotes(b.notes) || '-';
-        const suits = getBookingSuitsList(b).join(', ');
+        const suits = (language === 'en' ? getAllocatedSuiteNames(b) : getBookingSuitsList(b)).join(', ');
         const isPrimary = isPrimaryForStayCharges(b);
         const rent = calculateBookingRent(b);
         const food = isPrimary ? calculateBookingFoodAmount(b) : 0;
@@ -473,7 +487,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       });
     });
 
-    // Add Grand Total row to details sheet (matching PDF Total Row)
+    // Add Grand Total row to details sheet with exact 17-column key parity
     if (language === 'hi') {
       detailRows.push({
         'क्र०': 'कुल योग',
@@ -482,6 +496,10 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
         'अधिकारी / अतिथि का नाम': `समस्त आवंटन (${overallStats.totalBookingsCount} पत्र)`,
         'पदनाम / संदर्भ': '-',
         'आवंटित सूट': `${overallStats.totalRoomsCount} कक्ष दिवस`,
+        'चेक-इन दिनांक': '-',
+        'चेक-इन समय': '-',
+        'चेक-आउट दिनांक': '-',
+        'चेक-आउट समय': '-',
         'कमरा किराया (₹)': overallStats.grandTotalRent,
         'भोजन संग्रह (₹)': overallStats.grandTotalFood,
         'व्यय / खर्च (₹)': overallStats.grandTotalExpenditure,
@@ -498,6 +516,10 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
         'Officer / Guest Name': `Total (${overallStats.totalBookingsCount} Bookings)`,
         'Reference / Designation': '-',
         'Allocated Suites': `${overallStats.totalRoomsCount} Room Days`,
+        'Check-in Date': '-',
+        'Check-in Time': '-',
+        'Check-out Date': '-',
+        'Check-out Time': '-',
         'Room Rent (₹)': overallStats.grandTotalRent,
         'Food Bill (₹)': overallStats.grandTotalFood,
         'Expenditure (₹)': overallStats.grandTotalExpenditure,
@@ -512,6 +534,25 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       Object.fromEntries(Object.entries(row).map(([k, v]) => [k, sanitizeExcelCell(v)]))
     );
     const detailWs = XLSX.utils.json_to_sheet(sanitizedDetailRows);
+    detailWs['!cols'] = [
+      { wch: 8 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 18 },
+    ];
     XLSX.utils.book_append_sheet(wb, detailWs, language === 'hi' ? 'दैनिक व विस्तृत विवरण' : 'Daily Allotment Details');
 
     // Write file
@@ -633,7 +674,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 {language === 'hi' ? 'माह-वार किराया संग्रह आख्या' : 'Monthly Revenue & Collection Record'}
               </h2>
               <span className="text-[10px] uppercase font-bold bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full border border-amber-300">
-                POGH AYODHYA
+                POGH AYD
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
@@ -1156,7 +1197,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
 
       {/* Page Footer Note */}
       <div className="text-center text-xs text-slate-400 py-3">
-        {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस (POGH), अयोध्या • सम्पूर्ण संकलित किराया:' : 'Police Officers Guest House (POGH), Ayodhya • Total Collected Rent:'} ₹{overallStats.grandTotal.toLocaleString('en-IN')}
+        {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD), अयोध्या • सम्पूर्ण संकलित किराया:' : 'Police Officers Guest House (POGH AYD), Ayodhya • Total Collected Rent:'} ₹{overallStats.grandTotal.toLocaleString('en-IN')}
       </div>
 
       {/* ========================================================================= */}
@@ -1179,7 +1220,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
         }}
         aria-hidden="true"
       >
-        <div style={{ padding: '12px 14px', background: '#FFFFFF', color: '#000000', fontFamily: `'Mukta', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', 'Segoe UI', Arial, sans-serif`, fontSize: '11px', lineHeight: 1.35 }}>
+        <div style={{ padding: '12px 14px', background: '#FFFFFF', color: '#000000', fontFamily: `var(--font-hindi), 'Noto Sans Devanagari', 'Mukta', 'Nirmala UI', 'Mangal', 'Segoe UI', Arial, sans-serif`, fontSize: '11px', lineHeight: 1.35 }}>
           
           {/* 1. Official Letterhead Header (Symmetrical: Logos at Extreme Sides, Heading in Dead Center) */}
           <div style={{ borderBottom: '2px solid #000000', paddingBottom: '8px', marginBottom: '8px' }}>
@@ -1198,7 +1239,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                   कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या
                 </div>
                 <div style={{ fontSize: '14px', fontWeight: 700, color: '#000000', marginTop: '2px', lineHeight: 1.25 }}>
-                  पुलिस ऑफिसर्स गेस्ट हाउस (POGH), सिविल लाइंस, अयोध्या (उ0प्र0)
+                  पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD), सिविल लाइंस, अयोध्या (उ0प्र0)
                 </div>
                 <div style={{ fontSize: '13px', fontWeight: 800, color: '#000000', marginTop: '2px', textDecoration: 'underline' }}>
                   {singleMonthPrintData
@@ -1813,7 +1854,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                   <div><strong>सकल कमरा नकद:</strong> ₹{overallStats.grandTotalCashRent.toLocaleString('en-IN')}</div>
                   <div><strong>सकल मेस भोजन:</strong> ₹{overallStats.grandTotalFood.toLocaleString('en-IN')}</div>
                   <div><strong>कुल व्यय / खर्च:</strong> -₹{overallStats.grandTotalExpenditure.toLocaleString('en-IN')}</div>
-                  <div><strong>हस्तगत नकद अवशेष:</strong> ₹{Math.max(0, (overallStats.grandTotalCashRent + overallStats.grandTotalFood) - overallStats.grandTotalExpenditure).toLocaleString('en-IN')}</div>
+                  <div><strong>हस्तगत नकद अवशेष:</strong> ₹{Math.max(0, (overallStats.grandTotalCashRent + overallStats.grandTotalCashFood) - overallStats.grandTotalCashExp).toLocaleString('en-IN')}</div>
                   <div style={{ background: '#f8fafc', padding: '2px 6px', border: '1px solid #000000' }}>
                     <strong>बैंक खाता अवशेष:</strong> ₹{bankRecord.current_balance.toLocaleString('en-IN')}
                   </div>
@@ -1828,7 +1869,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
             <div style={{ textAlign: 'center', width: '230px' }}>
               <div style={{ height: '36px' }}></div>
               <div style={{ fontWeight: 800, color: '#000000', fontSize: '12.5px' }}>( हस्ताक्षर केयरटेकर / प्रभारी )</div>
-              <div style={{ color: '#000000', fontSize: '11px', fontWeight: 700, marginTop: '2px' }}>पुलिस ऑफिसर्स गेस्ट हाउस (POGH)</div>
+              <div style={{ color: '#000000', fontSize: '11px', fontWeight: 700, marginTop: '2px' }}>पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD)</div>
               <div style={{ color: '#000000', fontSize: '10px' }}>सिविल लाइंस, जनपद अयोध्या (उ0प्र0)</div>
             </div>
 
@@ -1842,7 +1883,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
 
           {/* Statement Verification Footer */}
           <div style={{ marginTop: '12px', textAlign: 'center', fontSize: '10px', color: '#000000', borderTop: '1px solid #000000', paddingTop: '4px', fontWeight: 600 }}>
-            यह विवरण कंप्यूटर आधारित पुलिस ऑफिसर्स गेस्ट हाउस (POGH) अयोध्या पोर्टल द्वारा मुद्रित आधिकारिक मासिक लेखा आख्या है।
+            यह विवरण कंप्यूटर आधारित पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) पोर्टल द्वारा मुद्रित आधिकारिक मासिक लेखा आख्या है।
           </div>
 
         </div>

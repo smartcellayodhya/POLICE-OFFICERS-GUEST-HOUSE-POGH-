@@ -45,6 +45,9 @@ export async function downloadElementAsPDF({
   // 2. Clone the element and guarantee it is 100% visible and measurable
   const clone = element.cloneNode(true) as HTMLElement;
   clone.classList.remove('hidden');
+  clone.style.position = 'static';
+  clone.style.left = '0';
+  clone.style.top = '0';
   clone.style.display = 'block';
   clone.style.visibility = 'visible';
   clone.style.opacity = '1';
@@ -54,11 +57,19 @@ export async function downloadElementAsPDF({
   clone.style.maxWidth = `${standardA4WidthPx}px`;
   clone.style.margin = '0';
   clone.style.boxShadow = 'none';
-  clone.style.border = 'none';
+  if (clone.id !== 'printable-receipt') {
+    clone.style.border = 'none';
+  }
   clone.style.background = '#FFFFFF';
   clone.style.height = 'auto';
   clone.style.overflow = 'visible';
   clone.style.transform = 'none';
+  if (typeof window !== 'undefined') {
+    const hindiEl = document.querySelector('.font-hindi');
+    if (hindiEl) {
+      clone.style.fontFamily = window.getComputedStyle(hindiEl).fontFamily;
+    }
+  }
 
   // Ensure box-sizing border-box across all descendants
   clone.querySelectorAll('*').forEach((el) => {
@@ -94,22 +105,24 @@ export async function downloadElementAsPDF({
       img.style.filter = 'none';
     });
 
-    // Wait for embedded images to finish loading
+    // Wait for embedded images with safety timeout so PDF export never hangs
     const images = Array.from(clone.querySelectorAll('img'));
     await Promise.all(
       images.map((img) => {
-        if (img.complete) return Promise.resolve();
-        return new Promise((resolve) => {
-          img.onload = resolve;
-          img.onerror = resolve;
+        if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          setTimeout(resolve, 1500);
         });
       })
     );
 
     const renderHeight = Math.max(clone.scrollHeight, clone.offsetHeight, 600);
-    // 3. Render full canvas at 2x Retina resolution
+    // Dynamically adjust capture scale on very tall All-Months statements to stay within mobile canvas limits
+    const captureScale = renderHeight > 3500 ? 1.35 : 2;
     const canvas = await html2canvas(clone, {
-      scale: 2,
+      scale: captureScale,
       useCORS: true,
       logging: false,
       backgroundColor: '#FFFFFF',
@@ -140,13 +153,16 @@ export async function downloadElementAsPDF({
     const nominalPageHeightPx = standardA4WidthPx * pageRatio;
     const scale = canvas.width / standardA4WidthPx;
 
-    // Collect safe DOM split points (e.g. table rows or blocks) relative to clone
+    // Collect safe DOM split points excluding rowSpan child rows and nested pdf blocks
     const cloneRect = clone.getBoundingClientRect();
     const candidateElements = Array.from(
-      clone.querySelectorAll('tr, .page-break, [data-pdf-block]')
+      clone.querySelectorAll('tr:not([data-no-break]), .page-break, [data-pdf-block]')
     );
     const safeDomBreakPoints: number[] = [];
     candidateElements.forEach((el) => {
+      if (el.hasAttribute('data-pdf-block') && el.parentElement?.closest('[data-pdf-block]')) {
+        return;
+      }
       const r = el.getBoundingClientRect();
       const relTop = r.top - cloneRect.top;
       if (relTop > 20) {
@@ -157,12 +173,12 @@ export async function downloadElementAsPDF({
 
     const totalDomHeight = Math.max(clone.scrollHeight, clone.offsetHeight);
 
-    // If total content fits on a single page (or within 12% for short 1-page certificates/receipts), scale cleanly to fit 1 A4 page without bottom clipping
+    // If total content fits on a single page (or within 10% on compact single docs), scale cleanly without bottom clipping
     if (totalDomHeight <= nominalPageHeightPx) {
       const imgWidth = maxUsableWidth;
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
       pdf.addImage(canvas.toDataURL('image/png'), 'PNG', margin, margin, imgWidth, imgHeight, undefined, 'FAST');
-    } else if (totalDomHeight <= nominalPageHeightPx * 1.12 && safeDomBreakPoints.length <= 16) {
+    } else if (totalDomHeight <= nominalPageHeightPx * 1.1 && safeDomBreakPoints.length <= 22) {
       const naturalImgHeight = (canvas.height * maxUsableWidth) / canvas.width;
       const fitScale = Math.min(1, maxUsableHeight / naturalImgHeight);
       const drawWidth = maxUsableWidth * fitScale;
@@ -276,12 +292,13 @@ export function printDocumentDirectly(
   isMultiPage = false,
   orientation: 'portrait' | 'landscape' = 'portrait'
 ): void {
-  // Mobile browsers block hidden iframe print. Automatically download high-quality PDF on mobile.
-  const isMobile =
+  // Mobile browsers block hidden iframe print; check touch device/UA rather than desktop window width
+  const isTouchMobile =
     typeof window !== 'undefined' &&
-    (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768);
+    (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 768));
 
-  if (isMobile) {
+  if (isTouchMobile) {
     const safeTitle = title.replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, '_');
     downloadElementAsPDF({
       element,
@@ -307,6 +324,9 @@ export function printDocumentDirectly(
 
   const doc = iframe.contentWindow?.document;
   if (!doc) {
+    if (document.body.contains(iframe)) {
+      document.body.removeChild(iframe);
+    }
     window.print();
     return;
   }
@@ -330,11 +350,14 @@ export function printDocumentDirectly(
   cleanElement.style.maxWidth = '100%';
   cleanElement.style.margin = '0';
   cleanElement.style.padding = '0';
-  cleanElement.querySelectorAll('.hidden').forEach((el) => {
+  cleanElement.querySelectorAll('.print\\:block').forEach((el) => {
     el.classList.remove('hidden');
     (el as HTMLElement).style.display = 'block';
   });
 
+  const escapedTitle = title.replace(/[<>&"']/g, (ch) =>
+    ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[ch] || ch)
+  );
   const sanitizedContent = sanitizeHtmlForPrint(cleanElement);
 
   doc.open();
@@ -343,7 +366,7 @@ export function printDocumentDirectly(
     <html lang="hi" class="${typeof document !== 'undefined' ? document.documentElement.className : ''}">
       <head>
         <meta charset="utf-8">
-        <title>${title}</title>
+        <title>${escapedTitle}</title>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -414,19 +437,24 @@ export function printDocumentDirectly(
   doc.close();
 
   const triggerPrint = () => {
+    const cleanup = () => {
+      if (document.body.contains(iframe)) {
+        document.body.removeChild(iframe);
+      }
+    };
     try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
+      if (iframe.contentWindow) {
+        iframe.contentWindow.onafterprint = cleanup;
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      }
     } catch (e) {
       console.warn('Iframe print failed, falling back to window.print()', e);
+      cleanup();
       window.print();
-    } finally {
-      setTimeout(() => {
-        if (document.body.contains(iframe)) {
-          document.body.removeChild(iframe);
-        }
-      }, 3500);
+      return;
     }
+    setTimeout(cleanup, 15000);
   };
 
   const iframeDoc = iframe.contentWindow?.document;
@@ -447,7 +475,10 @@ export function printDocumentDirectly(
   if (iframeDoc) {
     const fontsPromise =
       'fonts' in iframeDoc && iframeDoc.fonts.ready
-        ? iframeDoc.fonts.ready.catch(() => {})
+        ? Promise.race([
+            iframeDoc.fonts.ready.catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ])
         : Promise.resolve();
     Promise.all([fontsPromise, waitForImages(iframeDoc)]).then(() => {
       setTimeout(triggerPrint, 200);

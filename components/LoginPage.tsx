@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { AuthUser, authenticate, setLoggedInUser } from '@/lib/auth';
+import { logActivity } from '@/lib/auditLog';
 import { Lock, User, Eye, EyeOff, AlertCircle, ArrowRight, Loader2, ShieldAlert, Clock } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
 
@@ -33,6 +35,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
         } else {
           setLockoutSecondsLeft(0);
           localStorage.removeItem('pogh_login_lockout_until');
+          setError((prev) => (prev && (prev.includes('ब्लॉक') || prev.includes('locked')) ? '' : prev));
         }
       } catch {
         setLockoutSecondsLeft(0);
@@ -104,6 +107,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
         } catch {}
 
         setLoggedInUser(data.user, data.token);
+        logActivity('LOGIN', 'सफल लॉगिन (Sign In)', `उपयोगकर्ता: ${data.user.displayName} (${data.user.role})`, data.user.displayName);
         onLoginSuccess(data.user);
         return;
       }
@@ -125,6 +129,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
           localStorage.removeItem('pogh_login_failed_attempts');
           localStorage.removeItem('pogh_login_lockout_until');
         } catch {}
+        logActivity('LOGIN', 'ऑफ़लाइन लॉगिन (Offline Sign In)', `उपयोगकर्ता: ${user.displayName} (${user.role})`, user.displayName);
         onLoginSuccess(user);
       } else {
         handleFailedAttempt();
@@ -134,10 +139,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 relative overflow-hidden font-sans">
+    <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 pb-safe pt-safe-4 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 relative overflow-hidden font-sans">
       
       {/* Top Right Language Switcher */}
-      <div className="absolute top-4 right-4 z-20">
+      <div className="w-full max-w-md flex justify-end mb-2.5 sm:mb-0 sm:w-auto sm:fixed sm:top-4 sm:right-4 z-20">
         <div className="flex items-center gap-1 bg-slate-900/80 backdrop-blur-md p-1 rounded-xl border border-slate-700">
           <button
             type="button"
@@ -311,7 +316,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
         </form>
 
         {/* Public Booking Request CTA Section */}
-        <div className="mt-5 pt-4 border-t border-slate-800 text-center">
+        <div className="px-5 sm:px-8 pb-6 pt-4 border-t border-slate-800 text-center">
           <div className="flex items-center justify-center gap-2 mb-2.5">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
@@ -321,7 +326,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
               {language === 'hi' ? 'कमरा आरक्षण (अतिथि / अधिकारी सीधे अनुरोध करें):' : 'Guest / Officer Room Booking (Direct Request):'}
             </p>
           </div>
-          <a
+          <Link
             href="/request"
             id="public-booking-request-btn"
             className="group relative overflow-hidden w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-bold text-amber-200 bg-gradient-to-r from-amber-500/20 via-amber-400/25 to-amber-500/20 hover:from-amber-500/35 hover:via-amber-400/35 hover:to-amber-500/35 border-2 border-amber-400/80 hover:border-amber-300 transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/10 animate-flash-border hover:scale-[1.02]"
@@ -337,7 +342,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
               {language === 'hi' ? 'नया' : 'NEW'}
             </span>
             <ArrowRight className="w-4 h-4 text-amber-300 group-hover:translate-x-1 transition-transform shrink-0" />
-          </a>
+          </Link>
         </div>
 
       </div>

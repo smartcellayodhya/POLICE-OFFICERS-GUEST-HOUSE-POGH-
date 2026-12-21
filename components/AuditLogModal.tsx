@@ -2,8 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { ActivityLog, getActivityLogs, clearActivityLogs } from '@/lib/auditLog';
-import { formatToDisplayDate } from '@/lib/dateUtils';
-import { X, History, Trash2, Shield, Clock, Search, RefreshCw } from 'lucide-react';
+import { X, History, Trash2, Clock, Search, RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
 
 interface AuditLogModalProps {
@@ -186,8 +185,9 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
           ) : (
             filteredLogs.map((item) => {
               const dateObj = new Date(item.timestamp);
-              const timeStr = dateObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-              const dateStr = dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+              const locale = language === 'hi' ? 'hi-IN' : 'en-IN';
+              const timeStr = dateObj.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+              const dateStr = dateObj.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' });
 
               return (
                 <div key={item.id} className="py-3 px-2 hover:bg-slate-50 rounded-lg transition flex flex-col sm:flex-row sm:items-center justify-between gap-2">

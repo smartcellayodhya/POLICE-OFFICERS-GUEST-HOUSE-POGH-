@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { changeUserPassword, adminResetUserPassword, AuthUser } from '@/lib/auth';
+import { changeUserPassword, adminResetUserPassword, syncLocalCustomCredential, AuthUser } from '@/lib/auth';
 import { logActivity } from '@/lib/auditLog';
 import { X, Lock, KeyRound, CheckCircle2, AlertCircle, Eye, EyeOff, User } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
@@ -26,6 +26,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -79,7 +80,6 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     setSubmitting(true);
 
     (async () => {
-      let serverUpdated = false;
       try {
         const token = localStorage.getItem('pogh_auth_token');
         const sRes = await fetch('/api/auth/change-password', {
@@ -90,51 +90,66 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           },
           body: JSON.stringify({
             targetUsername: targetUser,
-            currentPassword: isAdminResettingOther ? undefined : oldPassword,
-            newPassword: newPassword,
+            currentPassword: isAdminResettingOther ? undefined : oldPassword.trim(),
+            newPassword: newPassword.trim(),
           }),
         });
         const sData = await sRes.json();
         if (sRes.ok && sData.success) {
-          serverUpdated = true;
-        } else if (!sRes.ok && sData.error) {
+          syncLocalCustomCredential(targetUser, newPassword.trim());
           setSubmitting(false);
-          setErrorMsg(sData.error);
+          setSuccessMsg(language === 'hi' ? 'पासवर्ड सफलतापूर्वक बदल दिया गया है!' : 'Password updated successfully!');
+          const targetLabel =
+            targetUser === 'admin'
+              ? 'SSP Office'
+              : targetUser === 'operator'
+              ? 'Guest House Operator'
+              : 'Duty Officer';
+          logActivity(
+            'UPDATE',
+            `पासवर्ड बदला गया (${targetUser})`,
+            `उपयोगकर्ता: ${targetLabel}`,
+            currentUser?.displayName || 'System'
+          );
+          setTimeout(() => {
+            onClose();
+          }, 1200);
+          return;
+        } else {
+          setSubmitting(false);
+          setErrorMsg(sData?.error || (language === 'hi' ? 'सर्वर पर पासवर्ड अपडेट विफल रहा।' : 'Failed to update password on server.'));
           return;
         }
       } catch (err) {
-        console.warn('Server password change error, falling back to local:', err);
-      }
+        console.warn('Server password change error:', err);
+        // Only fall back locally when offline / unreachable, with explicit notice
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!isOffline) {
+          setSubmitting(false);
+          setErrorMsg(
+            language === 'hi'
+              ? 'सर्वर से संपर्क नहीं हो सका। ऑनलाइन लॉगिन पासवर्ड बदलने हेतु इंटरनेट जांचकर पुनः प्रयास करें।'
+              : 'Could not reach server. Please check connection and retry.'
+          );
+          return;
+        }
 
-      let res: { success: boolean; message: string };
-
-      if (isAdminResettingOther) {
-        res = adminResetUserPassword(targetUser, newPassword);
-      } else {
-        res = changeUserPassword(targetUser, oldPassword, newPassword);
-      }
-
-      setSubmitting(false);
-
-      if (!res.success && !serverUpdated) {
-        setErrorMsg(res.message);
-      } else {
-        setSuccessMsg(language === 'hi' ? 'पासवर्ड सफलतापूर्वक बदल दिया गया है!' : 'Password updated successfully!');
-        const targetLabel =
-          targetUser === 'admin'
-            ? 'SSP Office'
-            : targetUser === 'operator'
-            ? 'Guest House Operator'
-            : 'Duty Officer';
-        logActivity(
-          'UPDATE',
-          `पासवर्ड बदला गया (${targetUser})`,
-          `उपयोगकर्ता: ${targetLabel}`,
-          currentUser?.displayName || 'System'
-        );
-        setTimeout(() => {
-          onClose();
-        }, 1200);
+        const res = isAdminResettingOther
+          ? adminResetUserPassword(targetUser, newPassword.trim())
+          : changeUserPassword(targetUser, oldPassword.trim(), newPassword.trim());
+        setSubmitting(false);
+        if (!res.success) {
+          setErrorMsg(res.message);
+        } else {
+          setSuccessMsg(
+            language === 'hi'
+              ? 'पासवर्ड ऑफ़लाइन लोकल ब्राउज़र में अपडेट किया गया।'
+              : 'Password updated in offline local mode.'
+          );
+          setTimeout(() => {
+            onClose();
+          }, 1200);
+        }
       }
     })();
   };
@@ -142,11 +157,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs font-sans"
+      className="fixed inset-0 z-50 overflow-y-auto flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-sans"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden sm:my-6 max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-amber-500">
@@ -167,7 +182,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
           
           {/* Account Selector (Strictly Admin Only) */}
           {isAdmin && (
@@ -255,7 +270,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowOldPassword(!showOldPassword)}
-                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 transition"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
                 >
                   {showOldPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -299,15 +314,24 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               {language === 'hi' ? 'नए पासवर्ड की पुष्टि करें *' : 'Confirm New Password *'}
             </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
-            />
+            <div className="relative">
+              <input
+                type={showConfirmPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full pl-3.5 pr-10 py-2 text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
+              >
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           {/* Action Buttons */}

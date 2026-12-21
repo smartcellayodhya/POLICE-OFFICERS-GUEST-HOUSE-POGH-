@@ -6,42 +6,45 @@ export function generateWhatsAppMessage(details: LetterDetails): string {
   const formattedGuest = formatGuestDisplayName(details.guest_name || '') || 'श्री ___________';
   const cin_h = formatToHindiDate(details.check_in_date);
   const cout_h = formatToHindiDate(details.check_out_date);
-  const suitsList = details.suits.join(', ');
-  const dispLine = details.dispatch_no ? `पत्रांक: पी.ओ.जी.एच. / 2026 / ${details.dispatch_no}\n` : '';
+  const suitsList = details.suits.length > 0 ? details.suits.join(', ') : 'Suite 1';
+  const roomCount = Math.max(1, details.suits.length);
+  const reserveVerb = roomCount > 1 ? 'आरक्षित किए गए हैं' : 'आरक्षित किया गया है';
+  const letterYear = details.check_in_date?.slice(0, 4) || String(new Date().getFullYear());
+  const dispLine = details.dispatch_no ? `पत्रांक: पी.ओ.जी.एच. / ${letterYear} / ${details.dispatch_no}\n` : '';
   const refLine = details.booking_ref_no ? `बुकिंग संदर्भ: ${details.booking_ref_no}\n` : '';
 
   const isHourly = details.booking_type === 'HOURLY';
   const isSingleDay = details.check_in_date === details.check_out_date;
+  const checkInTimeDisplay = details.check_in_time || (isHourly ? '10:00 AM' : '12:00 PM');
+  const checkOutTimeDisplay = details.check_out_time || (isHourly ? '02:00 PM' : '12:00 PM');
 
   const rentLine = isHourly
     ? details.hourly_rate && details.hourly_rate > 0
-      ? `- कमरा किराया दर: ₹${details.hourly_rate}/- प्रति घंटा (कुल ${details.stay_hours || 2} घंटे)\n`
+      ? `- कमरा किराया दर: ₹${details.hourly_rate}/- प्रति घंटा (कुल ${details.stay_hours || 4} घंटे)\n`
       : details.total_amount && details.total_amount > 0
       ? `- कमरा किराया (अल्पकालिक): ₹${details.total_amount}/-\n`
       : `- कमरा किराया: As per applicable\n`
     : details.total_amount && details.total_amount > 0
-    ? `- प्रति रूम प्रति दिन किराया: ₹${details.total_amount}/-\n`
-    : `- प्रति रूम प्रति दिन किराया: As per applicable\n`;
+    ? `- कमरा किराया (प्रति दिन): ₹${details.total_amount}/-\n`
+    : `- कमरा किराया (प्रति दिन): As per applicable\n`;
 
   const datePhrase = isHourly
-    ? `दिनांक ${cin_h} को समय ${details.check_in_time || '10:00'} से ${details.check_out_time || '14:00'} तक (${details.stay_hours || 2} घंटे अल्पकालिक ठहराव हेतु)`
+    ? `दिनांक ${cin_h} को अल्पकालिक ठहराव (${details.stay_hours || 4} घंटे हेतु)`
     : isSingleDay
     ? `दिनांक ${cin_h} को (01 दिवस हेतु)`
     : `दिनांक ${cin_h} से ${cout_h} तक`;
 
   const dateRangeDisplay = isHourly
-    ? `दि० ${cin_h} (समय ${details.check_in_time || '10:00'} से ${details.check_out_time || '14:00'} तक)`
+    ? `दि० ${cin_h}`
     : isSingleDay
     ? `दि० ${cin_h} (01 दिवस)`
     : `दि० ${cin_h} से ${cout_h} तक`;
 
   const durationLine = isHourly
-    ? `- ठहराव अवधि: अल्पकालिक (${details.stay_hours || 2} घंटे)\n`
+    ? `- ठहराव अवधि: अल्पकालिक (${details.stay_hours || 4} घंटे)\n`
     : `- कुल दिन: ${details.total_days} दिन\n`;
 
-  const timeLine = (details.check_in_time || details.check_out_time)
-    ? `- चेक-इन / चेक-आउट: ${details.check_in_time || '12:00 PM'} / ${details.check_out_time || '12:00 PM'}\n`
-    : '';
+  const timeLine = `- चेक-इन / चेक-आउट समय: ${checkInTimeDisplay} से ${checkOutTimeDisplay} तक\n`;
 
   const mealDisplay = details.meal_type_status === 'FREE'
     ? 'निःशुल्क'
@@ -56,19 +59,19 @@ export function generateWhatsAppMessage(details: LetterDetails): string {
   return (
 `सेवा में,
 ${formattedGuest}
-मो0नं0- ${details.mobile_number || '___________'}
+मो0न0- ${details.mobile_number || '___________'}
 
-${dispLine}${refLine}विषय: पुलिस ऑफिसर्स गेस्ट हाउस में सूट आरक्षित किये जाने की पुष्टि के संबंध में।
+${dispLine}${refLine}विषय: पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) में सूट आरक्षित किये जाने की पुष्टि के संबंध में।
 
 महोदय,
-  अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में ${datePhrase} आपके प्रवास हेतु ${details.suits.length} रूम आरक्षित कर दिया गया है।
+  अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में ${datePhrase} आपके प्रवास हेतु ${roomCount} रूम ${reserveVerb}।
 
 बुकिंग विवरण:
 - गेस्ट का नाम: ${formattedGuest}
 - कब से कब तक: ${dateRangeDisplay}
-- रूम की संख्या: ${details.suits.length}
+${timeLine}- रूम की संख्या: ${roomCount}
 - सूट नम्बर: ${suitsList}
-${timeLine}${durationLine}- भोजन व्यवस्था: ${mealDisplay}
+${durationLine}- भोजन व्यवस्था: ${mealDisplay}
 ${rentLine}
 संपर्क सूत्र ऑफिसर्स गेस्ट हाउस- ${details.contact_person || 'उ0नि0 यदुनाथ मो0न0-8317041684'}
 

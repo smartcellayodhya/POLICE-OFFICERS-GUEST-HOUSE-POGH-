@@ -15,7 +15,7 @@ const SESSION_SECRET = 'pogh_session_sig_up_police_2026';
 const MAX_SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 Hours
 
 export function hashPassword(plain: string): string {
-  return sha256(`${PWD_SALT}:${plain}`);
+  return sha256(`${PWD_SALT}:${(plain || '').trim()}`);
 }
 
 export const PRESET_ACCOUNTS = [
@@ -86,13 +86,23 @@ export function getLoggedInUser(): AuthUser | null {
         return null;
       }
 
-      // Display name normalization
+      // Display name normalization without extending session expiration
       if (user.displayName === 'SSP Office / Admin In-Charge') {
         user.displayName = 'SSP Office';
-        setLoggedInUser(user);
+        const updatedSession: StoredSession = {
+          user,
+          issuedAt,
+          sig: computeSessionSig(user, issuedAt),
+        };
+        localStorage.setItem(AUTH_STORAGE_KEY_V2, JSON.stringify(updatedSession));
       } else if (user.displayName === 'Duty Officer / Ayodhya Police') {
         user.displayName = 'Duty Officer';
-        setLoggedInUser(user);
+        const updatedSession: StoredSession = {
+          user,
+          issuedAt,
+          sig: computeSessionSig(user, issuedAt),
+        };
+        localStorage.setItem(AUTH_STORAGE_KEY_V2, JSON.stringify(updatedSession));
       }
 
       return user;
@@ -179,8 +189,23 @@ export function getCustomCredentials(): Record<string, string> {
   }
 }
 
+export function syncLocalCustomCredential(username: string, newPass: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cleanUser = username.trim().toLowerCase();
+    const cleanNew = newPass.trim();
+    const custom = getCustomCredentials();
+    custom[cleanUser] = hashPassword(cleanNew);
+    localStorage.setItem(CUSTOM_CREDS_KEY, JSON.stringify(custom));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function changeUserPassword(username: string, oldPass: string, newPass: string): { success: boolean; message: string } {
   const cleanUser = username.trim().toLowerCase();
+  const cleanOld = oldPass.trim();
+  const cleanNew = newPass.trim();
   const custom = getCustomCredentials();
   const preset = PRESET_ACCOUNTS.find((a) => a.username.toLowerCase() === cleanUser);
   
@@ -189,27 +214,28 @@ export function changeUserPassword(username: string, oldPass: string, newPass: s
   }
 
   const storedCred = custom[cleanUser];
-  const oldPassHashed = hashPassword(oldPass);
+  const oldPassHashed = hashPassword(cleanOld);
   const isValidOldPass = storedCred
-    ? storedCred === oldPassHashed || storedCred === oldPass
+    ? storedCred === oldPassHashed || storedCred === cleanOld
     : preset.passwordHash === oldPassHashed;
 
   if (!isValidOldPass) {
     return { success: false, message: 'वर्तमान पासवर्ड अमान्य है।' };
   }
 
-  if (newPass.length < 6) {
+  if (cleanNew.length < 6) {
     return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
   }
 
   // Save cryptographically hashed password
-  custom[cleanUser] = hashPassword(newPass);
+  custom[cleanUser] = hashPassword(cleanNew);
   localStorage.setItem(CUSTOM_CREDS_KEY, JSON.stringify(custom));
   return { success: true, message: 'पासवर्ड सफलतापूर्वक बदल दिया गया।' };
 }
 
 export function adminResetUserPassword(targetUsername: string, newPass: string): { success: boolean; message: string } {
   const cleanUser = targetUsername.trim().toLowerCase();
+  const cleanNew = newPass.trim();
   const custom = getCustomCredentials();
   const preset = PRESET_ACCOUNTS.find((a) => a.username.toLowerCase() === cleanUser);
   
@@ -217,12 +243,12 @@ export function adminResetUserPassword(targetUsername: string, newPass: string):
     return { success: false, message: 'उपयोगकर्ता नहीं मिला।' };
   }
 
-  if (newPass.length < 6) {
+  if (cleanNew.length < 6) {
     return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
   }
 
   // Save cryptographically hashed password
-  custom[cleanUser] = hashPassword(newPass);
+  custom[cleanUser] = hashPassword(cleanNew);
   localStorage.setItem(CUSTOM_CREDS_KEY, JSON.stringify(custom));
   return { success: true, message: 'पासवर्ड सफलतापूर्वक अपडेट कर दिया गया।' };
 }

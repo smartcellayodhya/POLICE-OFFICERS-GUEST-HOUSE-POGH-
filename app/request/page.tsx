@@ -164,13 +164,13 @@ export default function BookingRequestPublicPage() {
     }
   };
 
-  const handleTrackSearch = async (e?: React.FormEvent) => {
+  const handleTrackSearch = async (e?: React.FormEvent, explicitQuery?: string) => {
     if (e) e.preventDefault();
-    const clean = trackQuery.trim();
+    const clean = (explicitQuery ?? trackQuery).trim();
     if (!clean) return;
 
     const cleanMobile = clean.replace(/\D/g, '');
-    const isMobile = cleanMobile.length === 10;
+    const isMobile = cleanMobile.length >= 10;
     if (!isMobile && clean.length < 6) {
       setTrackError(
         isEn
@@ -211,7 +211,7 @@ export default function BookingRequestPublicPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between font-sans selection:bg-slate-900 selection:text-white">
       
       {/* Executive Clean Header */}
-      <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-2xs">
+      <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-2xs pt-safe">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-full bg-white p-2 shadow-sm border border-slate-200 flex-shrink-0 flex items-center justify-center overflow-hidden">
@@ -383,9 +383,10 @@ export default function BookingRequestPublicPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setTrackQuery(submittedRequest.request_number);
+                      const reqNum = submittedRequest.request_number;
+                      setTrackQuery(reqNum);
                       setActiveTab('track');
-                      setTimeout(() => handleTrackSearch(), 100);
+                      handleTrackSearch(undefined, reqNum);
                     }}
                     className="w-full py-2.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition cursor-pointer shadow-2xs"
                   >
@@ -814,7 +815,7 @@ export default function BookingRequestPublicPage() {
 
       {/* Clean Footer */}
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-        <p>&copy; {new Date().getFullYear()} {isEn ? 'Ayodhya Police • Police Officers Guest House (POGH)' : 'अयोध्या पुलिस • पुलिस ऑफिसर्स गेस्ट हाउस (POGH)'}</p>
+        <p>&copy; {new Date().getFullYear()} {isEn ? 'Ayodhya Police • Police Officers Guest House (POGH AYD)' : 'अयोध्या पुलिस • पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD)'}</p>
       </footer>
     </div>
   );

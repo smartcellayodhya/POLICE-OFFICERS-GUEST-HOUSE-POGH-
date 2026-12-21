@@ -53,11 +53,11 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   }, [booking]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    if (isOpen && typeof window !== 'undefined') {
       const saved = localStorage.getItem('pogh_contact_person');
       if (saved) setContactPerson(saved);
     }
-  }, []);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -84,11 +84,13 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   const checkInDate = notesCin || sortedDates[0];
   let checkOutDate = notesCout || sortedDates[sortedDates.length - 1];
 
-  // If there's only 1 booking record and no notesCout, default next-day checkout for overnight stays
-  if (!isHourly && !notesCout && sortedDates.length === 1) {
-    const nextDay = new Date(checkInDate + 'T00:00:00');
-    nextDay.setDate(nextDay.getDate() + 1);
-    checkOutDate = formatToISODate(nextDay);
+  // If no notesCout is recorded, default checkout to day after the final occupied night
+  if (!isHourly && !notesCout && sortedDates.length >= 1) {
+    const nextDay = new Date(checkOutDate + 'T00:00:00');
+    if (!isNaN(nextDay.getTime())) {
+      nextDay.setDate(nextDay.getDate() + 1);
+      checkOutDate = formatToISODate(nextDay);
+    }
   }
 
   // Calculate actual nights / days (e.g. 12th to 13th = 1 day!)
@@ -97,16 +99,17 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   const diffDays = Math.round((dCout.getTime() - dCin.getTime()) / 86400000);
   const totalDays = isHourly ? 1 : (diffDays > 0 ? diffDays : 1);
 
+  const docYear = checkInDate?.slice(0, 4) || String(new Date().getFullYear());
   // Reference and dispatch number
   const bookingRef =
     booking.group_id ||
     extractGroupIdFromNotes(booking.notes) ||
-    `POGH-2026-${String(booking.id).slice(0, 4).toUpperCase()}`;
+    `POGH-${docYear}-${String(booking.id).slice(0, 4).toUpperCase()}`;
 
   const dispatchNo =
     booking.dispatch_no ||
     extractDispatchNoFromNotes(booking.notes) ||
-    bookingRef.replace('POGH-2026-', '') ||
+    bookingRef.replace(`POGH-${docYear}-`, '') ||
     '001';
 
   // Identify suites booked
@@ -120,10 +123,11 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
   
-  // Room rent per day (handles uniform multi-room rates and mixed per-suite tariffs cleanly)
+  // Room rent per day (handles uniform multi-room rates and mixed paid+free / mixed per-suite tariffs cleanly)
   const allocatedRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 0);
   const paidSuiteRates = allocatedRates.filter((a) => a > 1);
-  const isMixedRoomRates = paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1;
+  const hasFreeMixed = paidSuiteRates.length > 0 && allocatedRates.some((a) => a === 1);
+  const isMixedRoomRates = hasFreeMixed || (paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1);
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
   const suitRateFound = getMaxSuiteRate(booking);
   const calculatedRent = calculateBookingRentFallback();
@@ -243,8 +247,9 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
             {/* Mobile close button right in header */}
             <button
+              type="button"
               onClick={onClose}
-              className="sm:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              className="sm:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
               title={language === 'hi' ? 'बंद करें' : 'Close'}
             >
               <X className="w-5 h-5" />
@@ -272,8 +277,9 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
             {/* Desktop close button */}
             <button
+              type="button"
               onClick={onClose}
-              className="hidden sm:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              className="hidden sm:flex p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
               title={language === 'hi' ? 'बंद करें' : 'Close'}
             >
               <X className="w-5 h-5" />
@@ -381,7 +387,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
             {/* Structured Booking Details Table */}
             <div data-pdf-block="true" className="mb-4 overflow-hidden rounded-lg border border-slate-300 shadow-xs">
-              <table className="w-full border-collapse text-xs text-slate-800 bg-white" style={{ tableLayout: 'fixed', borderSpacing: 0 }}>
+              <table className="w-full border-collapse text-xs text-slate-800 bg-white" style={{ borderSpacing: 0 }}>
                 <thead>
                   <tr
                     className="bg-blue-900 text-white font-bold"
@@ -542,7 +548,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
             </p>
 
             {/* Bottom Row: Left has प्रतिलिपि, Right has आज्ञा से / वरिष्ठ पुलिस अधीक्षक */}
-            <div data-pdf-block="true" className="flex items-start justify-between gap-6 pt-1">
+            <div data-pdf-block="true" className="flex flex-col sm:flex-row items-start justify-between gap-4 sm:gap-6 pt-1">
               {/* Left Side: प्रतिलिपि */}
               <div className="flex-1 text-xs text-slate-800 space-y-1">
                 <div className="font-bold text-slate-900">प्रतिलिपि:</div>
@@ -552,7 +558,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
               </div>
 
               {/* Right Side: आज्ञा से / वरिष्ठ पुलिस अधीक्षक */}
-              <div className="text-center text-xs font-bold text-slate-900 flex-shrink-0 min-w-[140px]">
+              <div className="text-center text-xs font-bold text-slate-900 flex-shrink-0 self-end sm:self-auto min-w-[130px] sm:min-w-[140px]">
                 <div className="space-y-0.5">
                   <div>आज्ञा से</div>
                   <div className="h-6" />
@@ -569,25 +575,28 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
         <div className="p-3 sm:px-5 sm:py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 text-sm no-print shrink-0">
           <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
             <button
+              type="button"
               onClick={handleDownloadPDF}
               disabled={downloading}
               className="h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold bg-blue-700 hover:bg-blue-600 text-white transition shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95"
             >
-              <Download className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />
+              <Download className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span className="truncate">{downloading ? (language === 'hi' ? 'डाउनलोड...' : 'Downloading...') : 'PDF'}</span>
             </button>
             <button
+              type="button"
               onClick={handlePrint}
               className="h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white transition shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95"
             >
-              <Printer className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-amber-400 shrink-0" />
+              <Printer className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 shrink-0" />
               <span>{language === 'hi' ? 'प्रिंट' : 'Print'}</span>
             </button>
             <button
+              type="button"
               onClick={handleWhatsApp}
               className="h-10 sm:h-11 px-2.5 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95"
             >
-              <Share2 className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />
+              <Share2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span>WhatsApp</span>
             </button>
           </div>

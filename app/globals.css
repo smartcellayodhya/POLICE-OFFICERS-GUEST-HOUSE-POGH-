@@ -125,7 +125,7 @@ body {
     max-height: none !important;
   }
 
-  /* Only printable documents appear and avoid page breaks */
+  /* Only printable documents appear and preserve receipt frame */
   #printable-letter,
   #printable-receipt {
     display: block !important;
@@ -135,11 +135,14 @@ body {
     margin: 0 auto !important;
     padding: 2mm 4mm !important;
     box-shadow: none !important;
-    border: none !important;
     page-break-after: avoid !important;
     page-break-inside: avoid !important;
     break-after: avoid !important;
     break-inside: avoid !important;
+  }
+
+  #printable-letter {
+    border: none !important;
   }
 }
 
@@ -232,8 +235,21 @@ img[src*="up_police_logo"] {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
 
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
   .pt-safe {
     padding-top: env(safe-area-inset-top);
+  }
+
+  .pt-safe-4 {
+    padding-top: calc(1rem + env(safe-area-inset-top));
   }
 
   .animate-in {

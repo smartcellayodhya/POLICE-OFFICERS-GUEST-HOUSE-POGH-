@@ -51,11 +51,9 @@ export function generateBookingRef(existingBookings: Booking[] = []): string {
 
 // Generate auto dispatch number e.g. 003
 export function generateDispatchNumber(existingBookings: Booking[] = []): string {
-  const currentYear = new Date().getFullYear();
   let maxNum = 0;
 
   (existingBookings || []).forEach((b) => {
-
     const disp = b.dispatch_no || extractDispatchNoFromNotes(b.notes);
     if (disp) {
       const num = parseInt(disp, 10);
@@ -66,6 +64,75 @@ export function generateDispatchNumber(existingBookings: Booking[] = []): string
   });
 
   return String(maxNum + 1).padStart(3, '0');
+}
+
+/**
+ * Extracts balanced JSON span and raw [META:{...}] tag range cleanly even if user remarks contain brackets or braces.
+ */
+function findMetaTagSpan(notes?: string): { start: number; end: number; jsonStr: string } | null {
+  if (!notes) return null;
+  const marker = '[META:{';
+  const start = notes.lastIndexOf(marker);
+  if (start === -1) return null;
+
+  const jsonStart = start + 6; // points at '{'
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = jsonStart; i < notes.length; i++) {
+    const ch = notes[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const closingBracket = notes[i + 1] === ']' ? i + 2 : i + 1;
+          return {
+            start,
+            end: closingBracket,
+            jsonStr: notes.slice(jsonStart, i + 1),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function parseRawMetaJson(notes?: string): Record<string, any> | null {
+  const span = findMetaTagSpan(notes);
+  if (!span) return null;
+  try {
+    return JSON.parse(span.jsonStr);
+  } catch {
+    return null;
+  }
+}
+
+function stripMetaTags(notes?: string): string {
+  if (!notes) return '';
+  let result = notes;
+  let guard = 0;
+  while (guard < 10) {
+    const span = findMetaTagSpan(result);
+    if (!span) break;
+    result = (result.slice(0, span.start) + ' ' + result.slice(span.end)).trim();
+    guard++;
+  }
+  return result.replace(/\[META:.*?\]/g, '').trim();
 }
 
 // Helpers to encode/decode metadata inside notes safely
@@ -93,7 +160,7 @@ export function encodeNotesWithMeta(
   expPaymentMode?: string,
   suit5Amount?: number
 ): string {
-  const cleanNotes = (notes || '').replace(/\[META:.*?\]/g, '').trim();
+  const cleanNotes = stripMetaTags(notes);
   const metaObj: Record<string, any> = {
     group_id: groupId,
     dispatch_no: dispatchNo,
@@ -128,16 +195,8 @@ export function encodeNotesWithMeta(
  */
 export function mergeSuiteMetaInNotes(notes: string | undefined, suit5Amount?: number): string {
   const existing = notes || '';
-  const cleanNotes = existing.replace(/\[META:.*?\]/g, '').trim();
-  const match = existing.match(/\[META:(\{.*?\})\]/);
-  let metaObj: Record<string, any> = {};
-  if (match && match[1]) {
-    try {
-      metaObj = JSON.parse(match[1]);
-    } catch {
-      metaObj = {};
-    }
-  }
+  const cleanNotes = stripMetaTags(existing);
+  const metaObj: Record<string, any> = parseRawMetaJson(existing) || {};
   if (suit5Amount !== undefined && suit5Amount > 0) {
     metaObj.suit_5 = suit5Amount;
   } else if (suit5Amount === 0) {
@@ -177,221 +236,98 @@ export interface BookingMeta {
 }
 
 export function parseBookingMeta(notes?: string): BookingMeta {
-  if (!notes) return {};
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return {
-        groupId: parsed.group_id || parsed.groupId || '',
-        dispatchNo: parsed.dispatch_no || parsed.dispatchNo || '',
-        checkInDate: parsed.check_in_date || parsed.checkInDate || '',
-        checkOutDate: parsed.check_out_date || parsed.checkOutDate || '',
-        ratePerRoom: Number(parsed.rate_per_room || parsed.ratePerRoom) || 0,
-        foodAmount: parsed.food_amount !== undefined ? Number(parsed.food_amount) : undefined,
-        expenditure: parsed.expenditure !== undefined ? Number(parsed.expenditure) : undefined,
-        paymentMode: parsed.payment_mode || undefined,
-        rentPaymentMode: parsed.rent_payment_mode || parsed.rentPaymentMode || undefined,
-        foodPaymentMode: parsed.food_payment_mode || parsed.foodPaymentMode || undefined,
-        expPaymentMode: parsed.exp_payment_mode || parsed.expPaymentMode || undefined,
-        bankAmount: parsed.bank_amount !== undefined ? Number(parsed.bank_amount) : undefined,
-        cashAmount: parsed.cash_amount !== undefined ? Number(parsed.cash_amount) : undefined,
-        collectedBy: parsed.collected_by || undefined,
-        collectionNote: parsed.collection_note || undefined,
-        bookingType: parsed.booking_type === 'HOURLY' ? 'HOURLY' : 'STANDARD',
-        stayHours: Number(parsed.stay_hours) || 0,
-        hourlyRate: Number(parsed.hourly_rate) || 0,
-        checkInTime: parsed.check_in_time || parsed.checkInTime || undefined,
-        checkOutTime: parsed.check_out_time || parsed.checkOutTime || undefined,
-        suit5: parsed.suit_5 !== undefined ? Number(parsed.suit_5) : (parsed.suit5 !== undefined ? Number(parsed.suit5) : undefined),
-      };
-    } catch {
-      // ignore
-    }
+  const parsed = parseRawMetaJson(notes);
+  if (parsed) {
+    return {
+      groupId: parsed.group_id || parsed.groupId || '',
+      dispatchNo: parsed.dispatch_no || parsed.dispatchNo || '',
+      checkInDate: parsed.check_in_date || parsed.checkInDate || '',
+      checkOutDate: parsed.check_out_date || parsed.checkOutDate || '',
+      ratePerRoom: Number(parsed.rate_per_room || parsed.ratePerRoom) || 0,
+      foodAmount: parsed.food_amount !== undefined ? Number(parsed.food_amount) : undefined,
+      expenditure: parsed.expenditure !== undefined ? Number(parsed.expenditure) : undefined,
+      paymentMode: parsed.payment_mode || undefined,
+      rentPaymentMode: parsed.rent_payment_mode || parsed.rentPaymentMode || undefined,
+      foodPaymentMode: parsed.food_payment_mode || parsed.foodPaymentMode || undefined,
+      expPaymentMode: parsed.exp_payment_mode || parsed.expPaymentMode || undefined,
+      bankAmount: parsed.bank_amount !== undefined ? Number(parsed.bank_amount) : undefined,
+      cashAmount: parsed.cash_amount !== undefined ? Number(parsed.cash_amount) : undefined,
+      collectedBy: parsed.collected_by || undefined,
+      collectionNote: parsed.collection_note || undefined,
+      bookingType: parsed.booking_type === 'HOURLY' ? 'HOURLY' : 'STANDARD',
+      stayHours: Number(parsed.stay_hours) || 0,
+      hourlyRate: Number(parsed.hourly_rate) || 0,
+      checkInTime: parsed.check_in_time || parsed.checkInTime || undefined,
+      checkOutTime: parsed.check_out_time || parsed.checkOutTime || undefined,
+      suit5: parsed.suit_5 !== undefined ? Number(parsed.suit_5) : (parsed.suit5 !== undefined ? Number(parsed.suit5) : undefined),
+    };
   }
   return {};
 }
 
 export function extractGroupIdFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.group_id || parsed.groupId || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.group_id || parsed.groupId || '') : '';
 }
 
 export function extractDispatchNoFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.dispatch_no || parsed.dispatchNo || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.dispatch_no || parsed.dispatchNo || '') : '';
 }
 
 export function extractCheckInDateFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.check_in_date || parsed.checkInDate || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.check_in_date || parsed.checkInDate || '') : '';
 }
 
 export function extractCheckOutDateFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.check_out_date || parsed.checkOutDate || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.check_out_date || parsed.checkOutDate || '') : '';
 }
 
 export function extractRatePerRoomFromNotes(notes?: string): number {
-  if (!notes) return 0;
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return Number(parsed.rate_per_room || parsed.ratePerRoom) || 0;
-    } catch {
-      // ignore
-    }
-  }
-  return 0;
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (Number(parsed.rate_per_room || parsed.ratePerRoom) || 0) : 0;
 }
 
 export function extractFoodAmountFromNotes(notes?: string): number {
-  if (!notes) return 0;
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return Number(parsed.food_amount) || 0;
-    } catch {
-      // ignore
-    }
-  }
-  return 0;
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (Number(parsed.food_amount) || 0) : 0;
 }
 
 export function extractPaymentModeFromNotes(notes?: string): string {
-  if (!notes) return 'CASH';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.payment_mode || 'CASH';
-    } catch {
-      // ignore
-    }
-  }
-  return 'CASH';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.payment_mode || 'CASH') : 'CASH';
 }
 
 export function extractCollectedByFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.collected_by || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.collected_by || '') : '';
 }
 
 export function extractCollectionNoteFromNotes(notes?: string): string {
-  if (!notes) return '';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return parsed.collection_note || '';
-    } catch {
-      // ignore
-    }
-  }
-  return '';
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (parsed.collection_note || '') : '';
 }
 
 export function extractExpenditureFromNotes(notes?: string): number {
-  if (!notes) return 0;
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return Number(parsed.expenditure) || 0;
-    } catch {
-      // ignore
-    }
-  }
-  return 0;
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (Number(parsed.expenditure) || 0) : 0;
 }
 
 export function extractBookingTypeFromNotes(notes?: string): 'STANDARD' | 'HOURLY' {
-  if (!notes) return 'STANDARD';
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      if (parsed.booking_type === 'HOURLY') return 'HOURLY';
-    } catch {
-      // ignore
-    }
-  }
-  return 'STANDARD';
+  const parsed = parseRawMetaJson(notes);
+  return parsed && parsed.booking_type === 'HOURLY' ? 'HOURLY' : 'STANDARD';
 }
 
 export function extractStayHoursFromNotes(notes?: string): number {
-  if (!notes) return 0;
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return Number(parsed.stay_hours) || 0;
-    } catch {
-      // ignore
-    }
-  }
-  return 0;
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (Number(parsed.stay_hours) || 0) : 0;
 }
 
 export function extractHourlyRateFromNotes(notes?: string): number {
-  if (!notes) return 0;
-  const match = notes.match(/\[META:(\{.*?\})\]/);
-  if (match && match[1]) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      return Number(parsed.hourly_rate) || 0;
-    } catch {
-      // ignore
-    }
-  }
-  return 0;
+  const parsed = parseRawMetaJson(notes);
+  return parsed ? (Number(parsed.hourly_rate) || 0) : 0;
 }
 
 /**
@@ -416,6 +352,7 @@ export function parseTimeToMinutes(timeStr?: string): number | null {
   if (match12) {
     let hours = parseInt(match12[1], 10);
     const minutes = match12[2] ? parseInt(match12[2], 10) : 0;
+    if (hours < 1 || hours > 12 || minutes < 0 || minutes > 59) return null;
     const isPM = match12[3].toUpperCase() === 'PM';
     if (hours === 12) {
       hours = isPM ? 12 : 0;
@@ -490,20 +427,18 @@ export function doTimeSlotsOverlap(
 }
 
 export function cleanNotesText(notes?: string): string {
-  if (!notes) return '';
-  return notes.replace(/\[META:.*?\]/g, '').trim();
+  return stripMetaTags(notes);
 }
 
 /**
  * Returns the allocated tariff/flag amount for a given suite key,
- * falling back to [META:] in notes for suit_5 before DB migration.
+ * falling back to [META:] in notes for suit_5 when DB column is missing or defaulted to 0.
  */
 export function getBookingSuiteAmount(b: Booking, suitId: SuitKey): number {
   if (!b) return 0;
   const val = b[suitId];
-  if (val !== undefined && val !== null) {
-    return Number(val) || 0;
-  }
+  const numericVal = val !== undefined && val !== null ? (Number(val) || 0) : 0;
+  if (numericVal > 0) return numericVal;
   if (suitId === 'suit_5') {
     return parseBookingMeta(b.notes).suit5 || 0;
   }
@@ -568,13 +503,7 @@ export function calculateBookingRent(b: Booking): number {
     return Math.max(rawTotal, suitSum);
   }
 
-  if (rawTotal <= 0) return 0;
-
-  if (roomsCount > 1 && rawTotal <= 1500) {
-    return rawTotal * roomsCount;
-  }
-
-  return rawTotal;
+  return rawTotal > 0 ? rawTotal : 0;
 }
 
 export function getBookingRoomsCount(b: Booking): number {
@@ -594,10 +523,11 @@ export function getBookingSuitsList(b: Booking): string[] {
 
 export function calculateBookingFoodAmount(b: Booking): number {
   if (b.status === 'CANCELLED') return 0;
-  if (b.food_amount !== undefined && Number(b.food_amount) >= 0) {
-    return Number(b.food_amount);
-  }
-  return extractFoodAmountFromNotes(b.notes);
+  const dbVal = b.food_amount !== undefined && b.food_amount !== null ? Number(b.food_amount) : undefined;
+  const noteVal = extractFoodAmountFromNotes(b.notes);
+  if (dbVal !== undefined && dbVal > 0) return dbVal;
+  if (noteVal > 0) return noteVal;
+  return dbVal && dbVal >= 0 ? dbVal : 0;
 }
 
 export function calculateBookingTotalCollection(b: Booking): number {
@@ -609,10 +539,11 @@ export function calculateBookingTotalCollection(b: Booking): number {
 
 export function calculateBookingExpenditure(b: Booking): number {
   if (b.status === 'CANCELLED') return 0;
-  if (b.expenditure !== undefined && Number(b.expenditure) >= 0) {
-    return Number(b.expenditure);
-  }
-  return extractExpenditureFromNotes(b.notes);
+  const dbVal = b.expenditure !== undefined && b.expenditure !== null ? Number(b.expenditure) : undefined;
+  const noteVal = extractExpenditureFromNotes(b.notes);
+  if (dbVal !== undefined && dbVal > 0) return dbVal;
+  if (noteVal > 0) return noteVal;
+  return dbVal && dbVal >= 0 ? dbVal : 0;
 }
 
 /**
@@ -636,10 +567,10 @@ export function calculateBookingNetCollection(b: Booking): number {
 export function isSuitAllocatedInBooking(b: Booking, suitId: string): boolean {
   if (!b) return false;
   const val = b[suitId as keyof Booking];
-  if (typeof val === 'number') return val > 0;
+  if (typeof val === 'number' && val > 0) return true;
   if (typeof val === 'string') {
     const num = parseFloat(val);
-    return !isNaN(num) && num > 0;
+    if (!isNaN(num) && num > 0) return true;
   }
   if (typeof val === 'boolean') return val;
   if (suitId === 'suit_5') {
@@ -711,13 +642,27 @@ export function findConflictingBooking(
     return { isBooked: false };
   }
 
-  for (const dateStr of stayDates) {
+  // Also check next calendar date if hourly slot crosses midnight (e.g., 10 PM -> 2 AM)
+  const effectiveDates = [...stayDates];
+  if (targetIsHourly && stayDates.length === 1 && targetCheckInTime && targetCheckOutTime) {
+    const sMin = parseTimeToMinutes(targetCheckInTime);
+    const eMin = parseTimeToMinutes(targetCheckOutTime);
+    if (sMin !== null && eMin !== null && eMin <= sMin) {
+      const nextD = new Date(stayDates[0] + 'T00:00:00');
+      if (!isNaN(nextD.getTime())) {
+        nextD.setDate(nextD.getDate() + 1);
+        effectiveDates.push(formatToISODate(nextD));
+      }
+    }
+  }
+
+  for (const dateStr of effectiveDates) {
     for (const b of existingBookings) {
       if (excludeBookingIds && excludeBookingIds.has(b.id)) {
         continue;
       }
       const status = (b.status || '').toUpperCase();
-      if (status === 'CANCELLED' || status === 'CHECKED_OUT') {
+      if (status === 'CANCELLED') {
         continue;
       }
       if (!isSuitAllocatedInBooking(b, suitId)) {
@@ -885,8 +830,8 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
       cashFood: cFood,
       bankExp: bExp,
       cashExp: cExp,
-      bankAmount: Math.max(0, bAmt),
-      cashAmount: Math.max(0, cAmt),
+      bankAmount: bAmt,
+      cashAmount: cAmt,
     };
   }
 
@@ -956,17 +901,19 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
     };
   }
 
-  // Exempt / VIP / Govt
+  // Exempt / VIP / Govt room rent (still preserve paid food charges if any)
   if (['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY', 'AS_PER_APPLICABLE'].includes(rawMode)) {
+    const cFood = isPrimary ? food : 0;
+    const cExp = isPrimary ? exp : 0;
     return {
       bankRent: 0,
       cashRent: 0,
       bankFood: 0,
-      cashFood: 0,
+      cashFood: cFood,
       bankExp: 0,
-      cashExp: 0,
+      cashExp: cExp,
       bankAmount: 0,
-      cashAmount: 0,
+      cashAmount: isPrimary ? (cFood > 0 ? Math.max(0, cFood - cExp) : 0) : 0,
     };
   }
 

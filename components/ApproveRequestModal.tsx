@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { BookingRequest, Booking } from '@/lib/types';
-import { SUITS, REFERENCES } from '@/lib/constants';
+import { SUITS, REFERENCES, MEAL_STATUSES } from '@/lib/constants';
 import { formatToDisplayDate, getStayDates, calculateStayNights } from '@/lib/dateUtils';
-import { findConflictingBooking, generateDispatchNumber } from '@/lib/bookingUtils';
+import { findConflictingBooking, generateDispatchNumber, calculateStayHours } from '@/lib/bookingUtils';
 import { apiApproveBookingRequest } from '@/lib/requestUtils';
+import { logActivity } from '@/lib/auditLog';
 import { X, CheckCircle2, AlertTriangle, BedDouble, Calendar, User, Phone, Tag, Hash, Loader2 } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
 
@@ -43,6 +44,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
   });
 
   const [reference, setReference] = useState('SSP SIR');
+  const [otherReference, setOtherReference] = useState('');
   const [dispatchNo, setDispatchNo] = useState('');
   const [mealStatus, setMealStatus] = useState('PAID');
   const [adminNotes, setAdminNotes] = useState('');
@@ -52,7 +54,14 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
   // Set clean default values ONLY when modal opens or a different request is opened
   useEffect(() => {
     if (isOpen && request) {
-      setReference(request.reference || 'SSP SIR');
+      const reqRef = request.reference || 'SSP SIR';
+      if (REFERENCES.includes(reqRef)) {
+        setReference(reqRef);
+        setOtherReference('');
+      } else {
+        setReference('OTHER');
+        setOtherReference(reqRef);
+      }
       setDispatchNo(generateDispatchNumber(existingBookings));
       setSelectedSuits({
         suit_1: false,
@@ -74,10 +83,23 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
     }
   }, [isOpen, request?.id]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !request) return null;
 
-  const stayDates = getStayDates(request.check_in_date, request.check_out_date);
-  const stayNights = calculateStayNights(request.check_in_date, request.check_out_date);
+  const isHourlyReq = request.stay_type === 'HOURLY';
+  const stayDates = isHourlyReq ? [request.check_in_date] : getStayDates(request.check_in_date, request.check_out_date);
+  const stayNights = isHourlyReq ? 1 : calculateStayNights(request.check_in_date, request.check_out_date);
+  const hourlyStayHours = isHourlyReq
+    ? calculateStayHours(request.check_in_time || '10:00 AM', request.check_out_time || '02:00 PM')
+    : undefined;
 
   // Check room conflict
   const getSuitAvailability = (suitKey: string) => {
@@ -149,17 +171,23 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
 
     setSubmitting(true);
     try {
+      const finalReference = reference === 'OTHER' && otherReference.trim() ? otherReference.trim() : reference;
       const res = await apiApproveBookingRequest({
         requestId: request.id,
         assignedSuits: assignedSuitKeys,
         suitRates,
-        reference,
+        reference: finalReference,
         dispatchNo,
         mealStatus,
         notes: adminNotes,
       });
 
       if (res.success) {
+        logActivity(
+          'CREATE',
+          `ऑनलाइन अनुरोध स्वीकृत: ${request.request_number}`,
+          `अतिथि: ${request.guest_name}, कमरे: ${assignedSuitKeys.join(', ')}`
+        );
         await onApproveSuccess(res.approvedBooking);
         onClose();
       } else {
@@ -175,11 +203,11 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-auto text-slate-800 animate-in zoom-in-95 duration-150 flex flex-col max-h-[92vh]"
+        className="w-full max-w-2xl bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden sm:my-auto text-slate-800 animate-in zoom-in-95 duration-150 flex flex-col max-h-[94dvh] sm:max-h-[92vh]"
       >
         {/* Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-amber-500 shrink-0">
@@ -200,7 +228,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -247,9 +275,9 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
                 <span className="text-slate-500 block text-[10px]">{request.check_out_time}</span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px] uppercase font-semibold">अवधि (Nights):</span>
+                <span className="text-slate-400 block text-[10px] uppercase font-semibold">अवधि (Duration):</span>
                 <span className="font-bold text-slate-800">
-                  {request.stay_type === 'HOURLY' ? 'घंटेवार' : `${stayNights} रात्रि`}
+                  {isHourlyReq ? `घंटेवार (${hourlyStayHours} घंटे)` : `${stayNights} रात्रि`}
                 </span>
               </div>
               <div>
@@ -314,7 +342,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
                             disabled={!isSelected}
                             value={suitRates[suit.id] ?? (suit.id === 'suit_4' ? 1200 : 800)}
                             onChange={(e) => handleRateChange(suit.id, Number(e.target.value))}
-                            className="w-18 px-2 py-1 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 font-bold text-right disabled:opacity-40 focus:bg-white focus:border-slate-400 focus:outline-none"
+                            className="w-20 h-9 px-2 py-1 text-xs rounded-lg bg-slate-50 border border-slate-200 text-slate-900 font-bold text-right disabled:opacity-40 focus:bg-white focus:border-slate-400 focus:outline-none"
                           />
                         </div>
                       )}
@@ -333,7 +361,10 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
               </label>
               <select
                 value={reference}
-                onChange={(e) => setReference(e.target.value)}
+                onChange={(e) => {
+                  setReference(e.target.value);
+                  if (e.target.value !== 'OTHER') setOtherReference('');
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:bg-white focus:border-slate-400 focus:outline-none"
               >
                 {REFERENCES.map((r) => (
@@ -342,6 +373,15 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
                   </option>
                 ))}
               </select>
+              {reference === 'OTHER' && (
+                <input
+                  type="text"
+                  value={otherReference}
+                  onChange={(e) => setOtherReference(e.target.value)}
+                  placeholder="अधिकारी / संदर्भ का नाम दर्ज करें..."
+                  className="w-full mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-slate-900 text-xs focus:outline-none"
+                />
+              )}
             </div>
 
             <div>
@@ -365,9 +405,21 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
                 onChange={(e) => setMealStatus(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:bg-white focus:border-slate-400 focus:outline-none"
               >
-                <option value="PAID">सशुल्क (Paid)</option>
-                <option value="FREE">निःशुल्क / शासकीय (Complimentary / Govt)</option>
-                <option value="PENDING">लंबित (Pending)</option>
+                {MEAL_STATUSES.map((m) => (
+                  <option key={m} value={m}>
+                    {m === 'PAID'
+                      ? 'सशुल्क (Paid)'
+                      : m === 'FREE'
+                      ? 'निःशुल्क (Free)'
+                      : m === 'COMPLIMENTARY'
+                      ? 'शासकीय / वीआईपी (Complimentary)'
+                      : m === 'NOT REQUIRED'
+                      ? 'लागू नहीं (Not Required)'
+                      : m === 'AS PER APPLICABLE'
+                      ? 'नियमानुसार (As per Applicable)'
+                      : m}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -402,12 +454,12 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5 shrink-0">
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5 shrink-0 pb-safe">
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
           >
             रद्द करें (Cancel)
           </button>
@@ -415,7 +467,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
             type="button"
             onClick={handleApprove}
             disabled={submitting}
-            className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-2xs transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {submitting ? (
               <>

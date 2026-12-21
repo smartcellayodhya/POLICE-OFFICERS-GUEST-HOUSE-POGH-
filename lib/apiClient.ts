@@ -17,13 +17,25 @@ function getHeaders(customHeaders?: HeadersInit): HeadersInit {
   };
 }
 
-export async function apiFetchBookings(): Promise<{ success: boolean; bookings?: Booking[]; error?: string }> {
+export async function apiFetchBookings(): Promise<{
+  success: boolean;
+  bookings?: Booking[];
+  error?: string;
+  unauthorized?: boolean;
+}> {
   try {
     const res = await fetch('/api/bookings', {
       method: 'GET',
       headers: getHeaders(),
     });
     const data = await res.json();
+    if (!res.ok) {
+      return {
+        success: false,
+        unauthorized: res.status === 401,
+        error: data?.error || `Server responded with ${res.status}`,
+      };
+    }
     return data;
   } catch (err: any) {
     return { success: false, error: err.message || 'Network error' };

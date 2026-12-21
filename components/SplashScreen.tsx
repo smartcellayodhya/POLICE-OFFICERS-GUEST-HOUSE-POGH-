@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '@/lib/languageContext';
 
 interface SplashScreenProps {
@@ -15,18 +15,24 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   const { language } = useLanguage();
   const [fadingOut, setFadingOut] = useState(false);
   const [removed, setRemoved] = useState(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       setFadingOut(true);
-      setTimeout(() => {
+      fadeTimer = setTimeout(() => {
         setRemoved(true);
-        if (onFinish) onFinish();
-      }, 500);
+        if (onFinishRef.current) onFinishRef.current();
+      }, 450);
     }, minDurationMs);
 
-    return () => clearTimeout(timer);
-  }, [minDurationMs, onFinish]);
+    return () => {
+      clearTimeout(timer);
+      if (fadeTimer) clearTimeout(fadeTimer);
+    };
+  }, [minDurationMs]);
 
   if (removed) return null;
 

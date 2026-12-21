@@ -13,24 +13,28 @@ import {
   Building2,
   KeyRound,
   History,
+  BarChart3,
+  Share2,
 } from 'lucide-react';
-import { ChangePasswordModal } from './ChangePasswordModal';
 
 interface UserMenuProps {
   currentUser: AuthUser;
   onLogout: () => void;
   onOpenAuditLog?: () => void;
   onOpenMonthlyCollection?: () => void;
+  onOpenChangePassword?: () => void;
 }
 
 export const UserMenu: React.FC<UserMenuProps> = ({
   currentUser,
   onLogout,
   onOpenAuditLog,
+  onOpenMonthlyCollection,
+  onOpenChangePassword,
 }) => {
   const { language, setLanguage, t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
-  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = currentUser.role === 'admin';
@@ -146,12 +150,46 @@ export const UserMenu: React.FC<UserMenuProps> = ({
 
           {/* Security & System Section */}
           <div className="px-2 py-1.5 border-b border-slate-100 space-y-0.5">
+            {onOpenMonthlyCollection && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenMonthlyCollection();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{language === 'hi' ? 'माह-वार लेखा आख्या' : 'Monthly Accounts'}</span>
+              </button>
+            )}
+
             <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  const requestUrl = `${window.location.origin}/request`;
+                  navigator.clipboard?.writeText(requestUrl).catch(() => {});
+                  setLinkCopied(true);
+                  setTimeout(() => setLinkCopied(false), 1800);
+                }
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Share2 className="w-3.5 h-3.5 text-indigo-600" />
+                <span>{language === 'hi' ? 'बुकिंग अनुरोध लिंक कॉपी' : 'Copy Request Portal Link'}</span>
+              </span>
+              {linkCopied && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setIsOpen(false);
-                setIsPasswordModalOpen(true);
+                if (onOpenChangePassword) onOpenChangePassword();
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5 text-amber-600" />
               <span>{language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}</span>
@@ -159,11 +197,12 @@ export const UserMenu: React.FC<UserMenuProps> = ({
 
             {isAdmin && onOpenAuditLog && (
               <button
+                type="button"
                 onClick={() => {
                   setIsOpen(false);
                   onOpenAuditLog();
                 }}
-                className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left"
+                className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left cursor-pointer"
               >
                 <History className="w-3.5 h-3.5 text-blue-600" />
                 <span>{language === 'hi' ? 'ऑडिट एवं एक्टिविटी लॉग' : 'Audit & Activity Log'}</span>
@@ -174,11 +213,12 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           {/* Logout Action */}
           <div className="px-2 pt-1.5">
             <button
+              type="button"
               onClick={() => {
                 setIsOpen(false);
                 onLogout();
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition text-left"
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition text-left cursor-pointer"
             >
               <LogOut className="w-4 h-4 text-rose-500" />
               <span>{t('logout')}</span>
@@ -186,13 +226,6 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           </div>
         </div>
       )}
-
-      {/* Change Password Modal */}
-      <ChangePasswordModal
-        isOpen={isPasswordModalOpen}
-        onClose={() => setIsPasswordModalOpen(false)}
-        currentUser={currentUser}
-      />
     </div>
   );
 };

@@ -91,7 +91,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
         }`}
       >
         {/* Top Header / Emblem */}
-        <div>
+        <div className="pt-safe">
           <div className="p-5 border-b border-slate-800 relative bg-gradient-to-b from-slate-800/60 to-transparent">
             {/* Close button on mobile */}
             <button

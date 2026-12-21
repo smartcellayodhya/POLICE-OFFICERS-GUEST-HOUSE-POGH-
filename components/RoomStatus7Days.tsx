@@ -340,13 +340,21 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
             const dayNum = dStr.split('-')[2];
 
             return (
-              <div
+              <button
+                type="button"
                 key={`mini-${dStr}`}
-                className={`min-w-[50px] sm:min-w-0 flex-1 rounded-xl p-1.5 sm:p-2 text-center transition border ${
+                onClick={() => {
+                  const targetEl = document.getElementById(`day-card-${dStr}`);
+                  if (targetEl) {
+                    targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }
+                }}
+                className={`min-w-[50px] sm:min-w-0 flex-1 rounded-xl p-1.5 sm:p-2 text-center transition border cursor-pointer hover:border-amber-400/70 active:scale-95 ${
                   isToday
                     ? 'bg-amber-500/20 border-amber-400/80 ring-1 ring-amber-400/40'
                     : 'bg-slate-800/60 border-slate-700/80'
                 }`}
+                title={formatToDisplayDate(dStr)}
               >
                 <div className="text-[10px] sm:text-[11px] font-bold text-slate-400 truncate">
                   {dayName.slice(0, 3)}
@@ -367,7 +375,7 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                     {occupied}/{SUITS.length}
                   </span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -394,8 +402,9 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
 
           return (
             <div
+              id={`day-card-${dateStr}`}
               key={dateStr}
-              className={`bg-white rounded-2xl border transition shadow-xs overflow-hidden ${
+              className={`scroll-mt-20 bg-white rounded-2xl border transition shadow-xs overflow-hidden ${
                 isToday
                   ? 'border-amber-400 ring-2 ring-amber-400/30'
                   : 'border-slate-200'

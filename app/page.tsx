@@ -52,6 +52,7 @@ import { ReceiptModal } from '@/components/ReceiptModal';
 import { AuditLogModal } from '@/components/AuditLogModal';
 import { MonthlyCollectionPage } from '@/components/MonthlyCollectionPage';
 import { BookingRequestsView } from '@/components/BookingRequestsView';
+import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { LanguageProvider, useLanguage } from '@/lib/languageContext';
 import { logActivity } from '@/lib/auditLog';
 import { SplashScreen } from '@/components/SplashScreen';
@@ -161,19 +162,37 @@ function HomePageContent() {
 
   const [selectedCollectionBooking, setSelectedCollectionBooking] = useState<Booking | null>(null);
   const [isCollectionModalOpen, setIsCollectionModalOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [bookingsPreset, setBookingsPreset] = useState<'ALL' | 'STANDARD' | 'HOURLY'>('ALL');
+  const [bookingsPresetKey, setBookingsPresetKey] = useState(0);
 
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
+  }, []);
 
-  // Check login and sync URL route on mount
+  // Check login, verify server cookie/token silently, and sync URL route on mount
   useEffect(() => {
     const user = getLoggedInUser();
     if (user) {
       setCurrentUser(user);
+      // Silently validate server session token when online so expired cookies sign out cleanly
+      const token = typeof window !== 'undefined' ? localStorage.getItem('pogh_auth_token') : null;
+      if (token) {
+        fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+          .then((res) => {
+            if (res.status === 401) {
+              logoutUser();
+              setCurrentUser(null);
+            }
+          })
+          .catch(() => {});
+      }
     }
     setAuthChecked(true);
 
     const syncTabFromLocation = () => {
       if (typeof window === 'undefined') return;
-      const path = window.location.pathname.replace(/^\//, '').toLowerCase();
+      const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get('tab');
 
@@ -315,7 +334,7 @@ function HomePageContent() {
         collected_by: b.collected_by || meta.collectedBy,
         check_in_time: b.check_in_time || meta.checkInTime || '12:00 PM',
         check_out_time: b.check_out_time || meta.checkOutTime || '12:00 PM',
-        suit_5: b.suit_5 !== undefined && b.suit_5 !== null
+        suit_5: Number(b.suit_5) > 0
           ? Number(b.suit_5)
           : (meta.suit5 || 0),
       };
@@ -324,6 +343,12 @@ function HomePageContent() {
     // 1. Try secure Server API first
     try {
       const serverRes = await apiFetchBookings();
+      if (serverRes.unauthorized) {
+        logoutUser();
+        setCurrentUser(null);
+        setLoading(false);
+        return;
+      }
       if (serverRes.success && serverRes.bookings && Array.isArray(serverRes.bookings)) {
         const hydrated = (serverRes.bookings as any[]).map(hydrateBooking);
         setBookings(hydrated);
@@ -561,7 +586,7 @@ function HomePageContent() {
       id: selectedEditBooking.id,
       groupId: refCode,
       updatedData,
-      applyToAll: applyToAll && Boolean(refCode),
+      applyToAll,
       syncDates,
     });
 
@@ -772,19 +797,18 @@ function HomePageContent() {
   const isAdmin = currentUser?.role === 'admin';
   const isOperator = currentUser?.role === 'operator';
 
-  // Count pending booking requests
+  // Count pending booking requests (shown as actionable badge only for Admin/Operator)
   const pendingRequestsCount = useMemo(() => {
     return bookingRequests.filter((r) => r.status === 'PENDING').length;
   }, [bookingRequests]);
+  const actionablePendingCount = isAdmin || isOperator ? pendingRequestsCount : 0;
 
-  if (!authChecked) {
-    return <SplashScreen minDurationMs={450} />;
-  }
-
-  if (!currentUser) {
-    return (
-      <>
-        {showSplash && <SplashScreen minDurationMs={550} onFinish={() => setShowSplash(false)} />}
+  return (
+    <>
+      {showSplash && <SplashScreen minDurationMs={550} onFinish={handleSplashFinish} />}
+      {!authChecked ? (
+        <div className="min-h-screen bg-slate-950" />
+      ) : !currentUser ? (
         <LoginPage
           logoutReason={logoutReason}
           onLoginSuccess={(user) => {
@@ -792,14 +816,8 @@ function HomePageContent() {
             setCurrentUser(user);
           }}
         />
-      </>
-    );
-  }
-
-  return (
-    <>
-      {showSplash && <SplashScreen minDurationMs={550} onFinish={() => setShowSplash(false)} />}
-      <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans overflow-x-hidden max-w-full">
+      ) : (
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans overflow-x-clip max-w-full">
         
         {/* 1. Side Navigation Menu */}
         <Sidebar
@@ -809,11 +827,11 @@ function HomePageContent() {
           isOpen={isMobileMenuOpen}
           onClose={() => setIsMobileMenuOpen(false)}
           onLogout={handleLogout}
-          pendingRequestsCount={pendingRequestsCount}
+          pendingRequestsCount={actionablePendingCount}
         />
 
         {/* 2. Main Content Layout (Padded for Desktop Sidebar) */}
-        <div className="flex-1 flex flex-col min-w-0 max-w-full lg:pl-64 transition-all duration-300 overflow-x-hidden">
+        <div className="flex-1 flex flex-col min-w-0 max-w-full lg:pl-64 transition-all duration-300 overflow-x-clip">
           
           {/* Top Header */}
           <TopHeader
@@ -828,8 +846,9 @@ function HomePageContent() {
             }}
             onOpenAuditLog={() => setIsAuditModalOpen(true)}
             onOpenMonthlyCollection={() => handleSelectTab('monthly')}
+            onOpenChangePassword={() => setIsPasswordModalOpen(true)}
             onLogout={handleLogout}
-            pendingRequestsCount={pendingRequestsCount}
+            pendingRequestsCount={actionablePendingCount}
             onNavigateToRequests={() => handleSelectTab('requests')}
           />
 
@@ -853,7 +872,11 @@ function HomePageContent() {
               <StatsCards 
                 bookings={bookings} 
                 onOpenMonthlyCollection={() => handleSelectTab('monthly')}
-                onFilterShortBookings={() => handleSelectTab('bookings')}
+                onFilterShortBookings={() => {
+                  setBookingsPreset('HOURLY');
+                  setBookingsPresetKey((k) => k + 1);
+                  handleSelectTab('bookings');
+                }}
               />
               
               <RoomMatrix
@@ -864,12 +887,12 @@ function HomePageContent() {
                 onSelectDate={(d) => setSelectedDate(d)}
                 onSelectBooking={handleOpenLetter}
                 onOpenRecordCollection={handleOpenCollection}
+                onUpdateStatus={handleUpdateStatus}
               />
 
               <TodayActivityWidget
                 bookings={bookings}
                 isAdmin={isAdmin}
-                onSelectBooking={handleOpenLetter}
                 onQuickBook={handleQuickBook}
                 onViewAllSchedule={() => handleSelectTab('matrix')}
                 onViewBookings={() => handleSelectTab('bookings')}
@@ -941,6 +964,8 @@ function HomePageContent() {
                 bookings={bookings}
                 isAdmin={isAdmin}
                 isOperator={isOperator}
+                initialStayTypeFilter={bookingsPreset}
+                filterTriggerKey={bookingsPresetKey}
                 onOpenLetter={handleOpenLetter}
                 onOpenReceipt={handleOpenReceipt}
                 onOpenRecordCollection={handleOpenCollection}
@@ -984,11 +1009,11 @@ function HomePageContent() {
 
 
         {/* Clean Official Footer */}
-        <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-5 mb-16 lg:mb-0">
+        <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-5 mb-20 pb-safe lg:mb-0">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-center sm:text-left">
               <p className="font-bold text-slate-200">
-                {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस (POGH) • अयोध्या पुलिस' : 'Police Officers Guest House (POGH) • Ayodhya Police'}
+                {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) • अयोध्या पुलिस' : 'Police Officers Guest House (POGH AYD) • Ayodhya Police'}
               </p>
               <p className="text-[11px] text-slate-500 font-hindi mt-0.5">
                 {language === 'hi' ? 'कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या (उ0प्र0)' : 'Office of SSP, Ayodhya District (U.P.)'}
@@ -1080,13 +1105,20 @@ function HomePageContent() {
           onClose={() => setIsAuditModalOpen(false)}
         />
 
+        <ChangePasswordModal
+          isOpen={isPasswordModalOpen}
+          onClose={() => setIsPasswordModalOpen(false)}
+          currentUser={currentUser}
+        />
+
         {/* Mobile App Bottom Navigation Bar */}
         <MobileBottomNav
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
-          pendingRequestsCount={pendingRequestsCount}
+          pendingRequestsCount={actionablePendingCount}
         />
       </div>
+      )}
     </>
   );
 }

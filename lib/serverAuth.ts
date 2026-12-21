@@ -10,7 +10,7 @@ const SESSION_MAX_AGE_SEC = 24 * 60 * 60; // 24 Hours
 export function serverHashPassword(plain: string): string {
   return crypto
     .createHash('sha256')
-    .update(`${SERVER_PWD_SALT}:${plain}`)
+    .update(`${SERVER_PWD_SALT}:${(plain || '').trim()}`)
     .digest('hex');
 }
 
@@ -50,37 +50,40 @@ const customPasswordStore = new Map<string, string>();
 
 export async function verifyServerCredentials(username: string, plainPassword: string): Promise<AuthUser | null> {
   const cleanUser = (username || '').trim().toLowerCase();
+  const cleanPassword = (plainPassword || '').trim();
   const account = SERVER_PRESET_ACCOUNTS.find((a) => a.username.toLowerCase() === cleanUser);
   if (!account) return null;
 
-  let activeHash = customPasswordStore.get(account.username);
+  let activeHash: string | undefined;
 
-  // If not cached in memory, check Supabase persistent config table
-  if (!activeHash) {
-    try {
-      const client = getServerSupabaseClient();
-      if (client) {
-        const { data } = await client
-          .from('pogh_auth_config')
-          .select('value')
-          .eq('key', `pwd_${account.username}`)
-          .maybeSingle();
+  // Always check Supabase persistent config first so serverless instances share password updates immediately
+  try {
+    const client = getServerSupabaseClient();
+    if (client) {
+      const { data, error } = await client
+        .from('pogh_auth_config')
+        .select('value')
+        .eq('key', `pwd_${account.username}`)
+        .maybeSingle();
 
-        if (data && data.value) {
-          activeHash = data.value;
-          customPasswordStore.set(account.username, activeHash);
-        }
+      if (!error && data && data.value) {
+        activeHash = data.value;
+        customPasswordStore.set(account.username, activeHash);
       }
-    } catch {
-      // Gracefully fall back to account preset if table doesn't exist yet
     }
+  } catch {
+    // Gracefully fall back to in-memory cache or preset if table doesn't exist yet
+  }
+
+  if (!activeHash) {
+    activeHash = customPasswordStore.get(account.username);
   }
 
   if (!activeHash) {
     activeHash = account.passwordHash;
   }
 
-  const inputHash = serverHashPassword(plainPassword);
+  const inputHash = serverHashPassword(cleanPassword);
 
   // Constant-time comparison to prevent timing attacks
   const aBuf = Buffer.from(inputHash);
@@ -98,15 +101,19 @@ export async function verifyServerCredentials(username: string, plainPassword: s
   };
 }
 
-export async function updateServerPassword(username: string, newPasswordPlain: string): Promise<boolean> {
+export async function updateServerPassword(
+  username: string,
+  newPasswordPlain: string
+): Promise<{ success: boolean; error?: string }> {
   const cleanUser = (username || '').trim().toLowerCase();
+  const cleanPassword = (newPasswordPlain || '').trim();
   const account = SERVER_PRESET_ACCOUNTS.find((a) => a.username.toLowerCase() === cleanUser);
-  if (!account) return false;
+  if (!account) return { success: false, error: 'Account not found' };
 
-  const newHash = serverHashPassword(newPasswordPlain);
+  const newHash = serverHashPassword(cleanPassword);
   customPasswordStore.set(account.username, newHash);
 
-  // Persist to Supabase so serverless lambdas don't reset it
+  // Persist to Supabase so serverless lambdas don't lose updates
   try {
     const client = getServerSupabaseClient();
     if (client) {
@@ -117,13 +124,15 @@ export async function updateServerPassword(username: string, newPasswordPlain: s
       });
       if (error) {
         console.warn('Could not persist updated password to Supabase pogh_auth_config:', error.message);
+        return { success: false, error: error.message };
       }
     }
-  } catch (err) {
+  } catch (err: any) {
     console.warn('Could not persist updated password to Supabase pogh_auth_config:', err);
+    return { success: false, error: err?.message || 'Database write failed' };
   }
 
-  return true;
+  return { success: true };
 }
 
 export interface SessionTokenPayload {

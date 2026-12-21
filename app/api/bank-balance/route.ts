@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 1. Try reading from dedicated pogh_bank_balance table if available
+    let tableRecord: any = null;
     try {
       const { data: tableData, error: tableError } = await client
         .from('pogh_bank_balance')
@@ -36,15 +37,35 @@ export async function GET(req: NextRequest) {
         .maybeSingle();
 
       if (!tableError && tableData) {
-        return NextResponse.json({
-          success: true,
-          data: tableData,
-          synced: true,
-          source: 'pogh_bank_balance',
-        });
+        tableRecord = tableData;
       }
     } catch {
       // Proceed to cloud config table fallback
+    }
+
+    // Also fetch history from persistent config table
+    let history: any[] = [];
+    try {
+      const { data: histData } = await client
+        .from('pogh_auth_config')
+        .select('value')
+        .eq('key', CONFIG_KEY_HISTORY)
+        .maybeSingle();
+      if (histData && histData.value) {
+        history = JSON.parse(histData.value);
+      }
+    } catch {
+      // Ignore history parse error
+    }
+
+    if (tableRecord) {
+      return NextResponse.json({
+        success: true,
+        data: tableRecord,
+        history,
+        synced: true,
+        source: 'pogh_bank_balance',
+      });
     }
 
     // 2. Read from persistent Supabase pogh_auth_config table
@@ -57,22 +78,6 @@ export async function GET(req: NextRequest) {
     if (!configError && configData && configData.value) {
       try {
         const record = JSON.parse(configData.value);
-
-        // Also fetch history if present
-        let history: any[] = [];
-        try {
-          const { data: histData } = await client
-            .from('pogh_auth_config')
-            .select('value')
-            .eq('key', CONFIG_KEY_HISTORY)
-            .maybeSingle();
-          if (histData && histData.value) {
-            history = JSON.parse(histData.value);
-          }
-        } catch {
-          // Ignore history parse error
-        }
-
         return NextResponse.json({
           success: true,
           data: record,
@@ -111,7 +116,23 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
-    const body = await req.json();
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, synced: false, error: 'Invalid JSON request body' },
+        { status: 400 }
+      );
+    }
+
+    const parsedBalance = Number(body?.current_balance);
+    if (!Number.isFinite(parsedBalance) || parsedBalance < 0) {
+      return NextResponse.json(
+        { success: false, synced: false, error: 'कृपया शून्य या धनात्मक वैध बैंक राशि दर्ज करें।' },
+        { status: 400 }
+      );
+    }
 
     const client = getServerSupabaseClient();
     if (!client) {
@@ -133,7 +154,7 @@ export async function POST(req: NextRequest) {
         body.account_name ||
         'भारतीय स्टेट बैंक (SBI) - पुलिस ऑफिसर्स गेस्ट हाउस संचालन खाता',
       account_number: body.account_number || 'XXXX4589',
-      current_balance: Number(body.current_balance) || 0,
+      current_balance: parsedBalance,
       as_of_date: body.as_of_date || new Date().toISOString().slice(0, 10),
       notes: body.notes || 'पासबुक प्रविष्टि के अनुसार',
       updated_by: updater,

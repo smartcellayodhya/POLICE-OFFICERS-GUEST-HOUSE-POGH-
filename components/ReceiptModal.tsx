@@ -46,10 +46,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const printRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [paymentMode, setPaymentMode] = useState<string>('CASH'); // CASH | UPI | GOVT
-  const [inchargeName, setInchargeName] = useState<string>('उ0नि0 यदुनाथ (प्रभारी POGH)');
+  const [inchargeName, setInchargeName] = useState<string>('उ0नि0 यदुनाथ (प्रभारी POGH AYD)');
 
   React.useEffect(() => {
-    if (booking) {
+    if (booking && isOpen) {
       const meta = parseBookingMeta(booking.notes);
       const mode =
         meta.rentPaymentMode ||
@@ -59,7 +59,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         'CASH';
       setPaymentMode(mode);
     }
-  }, [booking]);
+  }, [booking, isOpen]);
 
   React.useEffect(() => {
     if (isOpen && typeof window !== 'undefined') {
@@ -95,10 +95,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const checkInDate = notesCin || sortedDates[0];
   let checkOutDate = notesCout || sortedDates[sortedDates.length - 1];
 
-  if (!isHourly && !notesCout && sortedDates.length === 1) {
-    const nextDay = new Date(checkInDate + 'T00:00:00');
-    nextDay.setDate(nextDay.getDate() + 1);
-    checkOutDate = formatToISODate(nextDay);
+  if (!isHourly && !notesCout && sortedDates.length >= 1) {
+    const nextDay = new Date(checkOutDate + 'T00:00:00');
+    if (!isNaN(nextDay.getTime())) {
+      nextDay.setDate(nextDay.getDate() + 1);
+      checkOutDate = formatToISODate(nextDay);
+    }
   }
 
   const dCin = new Date(checkInDate + 'T00:00:00');
@@ -106,26 +108,29 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const diffDays = Math.round((dCout.getTime() - dCin.getTime()) / 86400000);
   const totalDays = isHourly ? 1 : (diffDays > 0 ? diffDays : 1);
 
+  const docYear = checkInDate?.slice(0, 4) || String(new Date().getFullYear());
   const bookingRef =
     booking.group_id ||
     extractGroupIdFromNotes(booking.notes) ||
-    `POGH-2026-${String(booking.id).slice(0, 4).toUpperCase()}`;
+    `POGH-${docYear}-${String(booking.id).slice(0, 4).toUpperCase()}`;
 
   const dispatchNo =
     booking.dispatch_no ||
     extractDispatchNoFromNotes(booking.notes) ||
-    bookingRef.replace('POGH-2026-', '') ||
+    bookingRef.replace(`POGH-${docYear}-`, '') ||
     '001';
 
-  const receiptNo = `RCP-2026-${dispatchNo}`;
+  const receiptNo = `RCP-${docYear}-${dispatchNo}`;
 
   // Suites booked
   const suitNames = getAllocatedSuiteNames(booking);
   const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
 
-  const paidSuiteRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 1);
-  const isMixedRoomRates = paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1;
+  const allocatedRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 0);
+  const paidSuiteRates = allocatedRates.filter((a) => a > 1);
+  const hasFreeMixed = paidSuiteRates.length > 0 && allocatedRates.some((a) => a === 1);
+  const isMixedRoomRates = hasFreeMixed || (paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1);
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
   const suitRateFound = getMaxSuiteRate(booking);
 
@@ -136,17 +141,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       ? Math.round(dailyTotalRent / numRooms)
       : (metaRoomRate > 0 ? metaRoomRate : (suitRateFound > 1 ? suitRateFound : 0)));
 
+  const normalizedMode = (paymentMode || 'CASH').toUpperCase();
+  const isGovtFreeMode = ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(normalizedMode);
+
   let totalRentAmount = 0;
-  if (isHourly) {
-    if (hourlyRate && hourlyRate > 0) {
-      totalRentAmount = hourlyRate * stayHours * numRooms;
-    } else if (dailyTotalRent > 0) {
-      totalRentAmount = dailyTotalRent;
-    } else if (Number(booking.total_amount) > 0) {
-      totalRentAmount = Number(booking.total_amount);
+  if (!isGovtFreeMode) {
+    if (isHourly) {
+      if (dailyTotalRent > 0) {
+        totalRentAmount = dailyTotalRent;
+      } else if (hourlyRate && hourlyRate > 0) {
+        totalRentAmount = hourlyRate * stayHours * numRooms;
+      } else if (Number(booking.total_amount) > 0) {
+        totalRentAmount = Number(booking.total_amount);
+      }
+    } else {
+      totalRentAmount = dailyTotalRent * totalDays;
     }
-  } else {
-    totalRentAmount = dailyTotalRent * totalDays;
   }
 
   const foodAmount = booking.food_amount !== undefined && Number(booking.food_amount) >= 0
@@ -160,8 +170,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const grandTotal = grossTotal <= 0 ? 0 : Math.max(0, grossTotal - expenditure);
   const collectedBy = booking.collected_by || extractCollectedByFromNotes(booking.notes);
 
-  const normalizedMode = (paymentMode || 'CASH').toUpperCase();
-  const isGovtFreeMode = ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(normalizedMode);
   const isBank = !isGovtFreeMode && isBankPaymentMode(normalizedMode);
   const bankRent = isBank ? totalRentAmount : 0;
   const cashRent = !isGovtFreeMode && !isBank ? totalRentAmount : 0;
@@ -244,8 +252,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </select>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -277,7 +286,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या
               </h1>
               <h2 className="text-sm font-bold text-slate-800 mt-0.5">
-                पुलिस ऑफिसर्स गेस्ट हाउस (POGH) • किराया एवं भुगतान रसीद
+                पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) • किराया एवं भुगतान रसीद
               </h2>
             </div>
 
@@ -295,22 +304,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
             {/* Guest Details */}
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 mb-4 text-xs space-y-1.5">
-              <div className="grid grid-cols-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                 <p><span className="font-bold text-slate-700">अतिथि का नाम:</span> <span className="font-bold text-slate-900 text-sm">{formatGuestDisplayName(booking.guest_name || '')}</span></p>
-                <p className="text-right"><span className="font-bold text-slate-700">मोबाइल नं०:</span> <span className="font-bold font-mono">{booking.mobile_number}</span></p>
+                <p className="sm:text-right"><span className="font-bold text-slate-700">मोबाइल नं०:</span> <span className="font-bold font-mono">{booking.mobile_number}</span></p>
               </div>
-              <div className="grid grid-cols-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                 <p><span className="font-bold text-slate-700">किसके संदर्भ से:</span> {booking.reference}</p>
-                <p className="text-right"><span className="font-bold text-slate-700">आवंटित सूट:</span> <span className="font-bold text-blue-900">{suitsDisplay}</span></p>
+                <p className="sm:text-right"><span className="font-bold text-slate-700">आवंटित सूट:</span> <span className="font-bold text-blue-900">{suitsDisplay}</span></p>
               </div>
-              <div className="grid grid-cols-2 pt-1 border-t border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-1 border-t border-slate-200">
                 <p>
                   <span className="font-bold text-slate-700">अवधि:</span>{' '}
                   {isHourly
                     ? `${cinHindi} (समय ${checkInTime} से ${checkOutTime})`
                     : checkInDate === checkOutDate ? cinHindi : `${cinHindi} से ${coutHindi}`}
                 </p>
-                <p className="text-right">
+                <p className="sm:text-right">
                   <span className="font-bold text-slate-700">{isHourly ? 'प्रकार / समय:' : 'कुल दिन:'}</span>{' '}
                   <span className="font-bold">
                     {isHourly ? `अल्पकालिक ठहराव (${stayHours} घंटे)` : `${totalDays} दिवस (${totalDays} रात्रि)`}
@@ -361,7 +370,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       {totalRentAmount > 0 ? `₹${totalRentAmount}` : 'As per applicable'}
                     </td>
                   </tr>
-                  <tr className="bg-blue-50/40 text-[11px]">
+                  <tr data-no-break="true" className="bg-blue-50/40 text-[11px]">
                     <td className="p-1.5 pl-4 border border-slate-300 text-blue-900 font-medium">
                       ↳ (क) बैंक / ऑनलाइन (Bank / Online)
                     </td>
@@ -369,7 +378,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       ₹{bankRent.toLocaleString('en-IN')}
                     </td>
                   </tr>
-                  <tr className="bg-emerald-50/40 text-[11px]">
+                  <tr data-no-break="true" className="bg-emerald-50/40 text-[11px]">
                     <td className="p-1.5 pl-4 border border-slate-300 text-emerald-900 font-medium">
                       ↳ (ख) नकद (Cash)
                     </td>
@@ -440,14 +449,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Footer Signature Blocks */}
-            <div data-pdf-block="true" className="pt-8 grid grid-cols-2 gap-8 text-center text-xs">
+            <div data-pdf-block="true" className="pt-8 grid grid-cols-2 gap-4 sm:gap-8 text-center text-xs">
               <div>
-                <div className="border-b border-slate-400 w-40 mx-auto mb-1" />
+                <div className="border-b border-slate-400 w-28 sm:w-40 mx-auto mb-1" />
                 <p className="font-bold text-slate-800">हस्ताक्षर अतिथि / अधिकारी</p>
               </div>
 
               <div>
-                <div className="border-b border-slate-400 w-40 mx-auto mb-1" />
+                <div className="border-b border-slate-400 w-28 sm:w-40 mx-auto mb-1" />
                 <p className="font-bold text-blue-950">{collectedBy ? `${collectedBy} (कलेक्शन कर्ता)` : inchargeName}</p>
                 <p className="text-[11px] text-slate-500">कार्यालय वरिष्ठ पुलिस अधीक्षक, अयोध्या</p>
               </div>
@@ -455,7 +464,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
             {/* Bottom note */}
             <div className="mt-6 pt-2 border-t border-slate-300 text-[10px] text-slate-500 text-center">
-              यह रसीद पुलिस ऑफिसर्स गेस्ट हाउस, जनपद अयोध्या द्वारा कंप्यूटर से स्वतः उत्पन्न है।
+              यह रसीद पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD), जनपद अयोध्या द्वारा कंप्यूटर से स्वतः उत्पन्न है।
             </div>
 
           </div>
@@ -465,18 +474,20 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         <div className="p-3 sm:px-5 sm:py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 text-sm no-print shrink-0">
           <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
             <button
+              type="button"
               onClick={handleDownloadPDF}
               disabled={downloading}
               className="h-10 sm:h-11 px-3 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold bg-blue-700 hover:bg-blue-600 text-white transition shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95"
             >
-              <Download className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />
+              <Download className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span className="truncate">{downloading ? (language === 'hi' ? 'डाउनलोड...' : 'Downloading...') : (language === 'hi' ? 'PDF रसीद' : 'PDF Receipt')}</span>
             </button>
             <button
+              type="button"
               onClick={handlePrint}
               className="h-10 sm:h-11 px-3 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white transition shadow-sm flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer active:scale-95"
             >
-              <Printer className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-amber-400 shrink-0" />
+              <Printer className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 shrink-0" />
               <span>{language === 'hi' ? 'प्रिंट करें' : 'Print'}</span>
             </button>
           </div>

@@ -9,8 +9,8 @@ import {
   extractDispatchNoFromNotes,
   extractCheckInDateFromNotes,
   extractCheckOutDateFromNotes,
-  extractFoodAmountFromNotes,
-  extractExpenditureFromNotes,
+  calculateBookingFoodAmount,
+  calculateBookingExpenditure,
   extractPaymentModeFromNotes,
   extractCollectedByFromNotes,
   formatGuestDisplayName,
@@ -55,6 +55,8 @@ interface BookingsTableProps {
   bookings: Booking[];
   isAdmin: boolean;
   isOperator?: boolean;
+  initialStayTypeFilter?: 'ALL' | 'STANDARD' | 'HOURLY';
+  filterTriggerKey?: number;
   onOpenLetter: (booking: Booking) => void;
   onOpenReceipt: (booking: Booking) => void;
   onOpenRecordCollection?: (booking: Booking) => void;
@@ -97,6 +99,8 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   bookings,
   isAdmin,
   isOperator = false,
+  initialStayTypeFilter = 'ALL',
+  filterTriggerKey = 0,
   onOpenLetter,
   onOpenReceipt,
   onOpenRecordCollection,
@@ -107,7 +111,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   const { language, t } = useLanguage();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const [stayTypeFilter, setStayTypeFilter] = useState<'ALL' | 'STANDARD' | 'HOURLY'>('ALL');
+  const [stayTypeFilter, setStayTypeFilter] = useState<'ALL' | 'STANDARD' | 'HOURLY'>(initialStayTypeFilter);
   const [referenceFilter, setReferenceFilter] = useState('ALL');
   const [suitFilter, setSuitFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
@@ -123,10 +127,19 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   } | null>(null);
   const deferredSearch = useDeferredValue(searchTerm);
 
-  // Auto-expand visible limit when searching so all matching historical records appear immediately
+  useEffect(() => {
+    if (filterTriggerKey > 0) {
+      setStayTypeFilter(initialStayTypeFilter);
+      setStatusFilter('ALL');
+    }
+  }, [filterTriggerKey, initialStayTypeFilter]);
+
+  // Auto-expand when searching, and restore default page size when search is cleared
   useEffect(() => {
     if (deferredSearch.trim()) {
       setVisibleLimit(100);
+    } else {
+      setVisibleLimit(30);
     }
   }, [deferredSearch]);
 
@@ -174,9 +187,17 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
       const checkInDate = notesCin || dayBookings[0].booking_date;
       let checkOutDate = notesCout || dayBookings[dayBookings.length - 1].booking_date;
 
-      // If single day booking and no separate checkOut in notes, default checkout is same
-      if (!notesCout && dayBookings.length === 1) {
-        checkOutDate = checkInDate;
+      // For overnight stays missing explicit checkOutDate metadata, add +1 day after the last occupied night
+      if (!notesCout) {
+        if (dayBookings.length === 1) {
+          checkOutDate = checkInDate;
+        } else {
+          const coutObj = new Date(checkOutDate + 'T00:00:00');
+          if (!isNaN(coutObj.getTime())) {
+            coutObj.setDate(coutObj.getDate() + 1);
+            checkOutDate = formatToISODate(coutObj);
+          }
+        }
       }
 
       const stayNights = calculateStayNights(checkInDate, checkOutDate);
@@ -187,7 +208,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
         getAllocatedSuiteNames(b).forEach((s) => suitSet.add(s));
       });
 
-      // Calculate total stay rent & collections across days
+      // Calculate total stay rent & collections across days (cancelled stays yield 0)
       let totalRent = 0;
       let foodAmount = 0;
       let expenditure = 0;
@@ -196,9 +217,9 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
 
       dayBookings.forEach((b) => {
         totalRent += calculateBookingRent(b);
-        const f = extractFoodAmountFromNotes(b.notes) || Number(b.food_amount) || 0;
+        const f = calculateBookingFoodAmount(b);
         if (f > foodAmount) foodAmount = f;
-        const exp = extractExpenditureFromNotes(b.notes) || Number(b.expenditure) || 0;
+        const exp = calculateBookingExpenditure(b);
         if (exp > expenditure) expenditure = exp;
         const cb = extractCollectedByFromNotes(b.notes) || b.collected_by;
         if (cb && !collectedBy) collectedBy = cb;
@@ -206,8 +227,14 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
         if (pm && !paymentMode) paymentMode = pm;
       });
 
+      const isStayCancelled = dayBookings.every((b) => b.status === 'CANCELLED');
+      if (isStayCancelled) {
+        foodAmount = 0;
+        expenditure = 0;
+      }
+
       // If rent was stored only on primary record
-      if (totalRent === 0 && Number(primary.total_amount) > 0) {
+      if (!isStayCancelled && totalRent === 0 && Number(primary.total_amount) > 0) {
         totalRent = Number(primary.total_amount);
       }
 
@@ -385,7 +412,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
     }
   };
 
-  const handleConfirmLifecycleModal = async () => {
+  const handleConfirmLifecycleModal = async (openCollectionAfter: boolean = false) => {
     if (!lifecycleModal) return;
     const { stay, action, date, time, applyAll } = lifecycleModal;
     const isCheckIn = action === 'CHECK_IN';
@@ -406,6 +433,14 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
     );
 
     setLifecycleModal(null);
+    if (!isCheckIn && openCollectionAfter && onOpenRecordCollection) {
+      onOpenRecordCollection({
+        ...stay.primaryBooking,
+        status: 'CHECKED_OUT',
+        check_out_time: time,
+        notes: updatedNotes,
+      });
+    }
   };
 
   const handleCancelClick = (stay: GroupedStay) => {
@@ -443,10 +478,10 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-8 font-sans max-w-full">
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-visible mb-8 font-sans max-w-full">
       
       {/* 1. Header Bar with Real Excel Export & Search Bar */}
-      <div className="p-3.5 sm:p-5 bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 text-white flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 border-b border-amber-500/50">
+      <div className="p-3.5 sm:p-5 rounded-t-2xl bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 text-white flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 border-b border-amber-500/50">
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
             <Clock className="w-5 h-5 text-amber-400 stroke-[2.2]" />
@@ -510,7 +545,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
       <div className="p-3 sm:p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         {/* Status Filter Tabs (Horizontal smooth swipe on mobile) */}
         <div className="relative max-w-full w-full lg:w-auto">
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0 scrollbar-none pr-6 lg:pr-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0 no-scrollbar pr-6 lg:pr-0">
             <div className="flex items-center gap-1 text-slate-500 mr-1 font-semibold shrink-0">
               <Filter className="w-3.5 h-3.5" />
               <span>{language === 'hi' ? 'स्थिति:' : 'Status:'}</span>
@@ -586,7 +621,27 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             </select>
           </div>
 
-          {/* Quick Month Buttons */}
+          {/* Quick Month Buttons & Custom From/To Date Pickers */}
+          <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200 shadow-2xs">
+            <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">{t('fromDate')}</span>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="text-[11px] text-slate-800 bg-transparent outline-none font-mono"
+              aria-label="From Date"
+            />
+          </div>
+          <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200 shadow-2xs">
+            <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">{t('toDate')}</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="text-[11px] text-slate-800 bg-transparent outline-none font-mono"
+              aria-label="To Date"
+            />
+          </div>
           <button
             onClick={setThisMonth}
             className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold transition text-[11px] cursor-pointer"
@@ -768,7 +823,10 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
                                     check_out_time: stay.primaryBooking.check_out_time || '12:00 PM',
                                     suits: stay.suits,
                                     total_days: stay.stayNights,
-                                    total_amount: stay.totalCollection,
+                                    total_amount: calculateBookingRent(stay.primaryBooking),
+                                    booking_type: stay.isHourly ? 'HOURLY' : 'STANDARD',
+                                    stay_hours: stay.stayHours,
+                                    hourly_rate: stay.hourlyRate,
                                     meal_type_status: stay.mealStatus,
                                     contact_person: customIncharge || undefined,
                                     dates: stay.allBookings.map((b) => b.booking_date),
@@ -1124,18 +1182,28 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             </div>
 
             {/* Modal Actions */}
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setLifecycleModal(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 rounded-lg transition cursor-pointer"
               >
                 {language === 'hi' ? 'रद्द करें' : 'Cancel'}
               </button>
+              {lifecycleModal.action === 'CHECK_OUT' && (isAdmin || isOperator) && onOpenRecordCollection && (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmLifecycleModal(true)}
+                  className="px-4 py-2 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 transition shadow-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <IndianRupee className="w-3.5 h-3.5" />
+                  <span>{language === 'hi' ? 'चेक-आउट + कलेक्शन खोलें' : 'Check-Out & Collect'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleConfirmLifecycleModal}
-                className={`px-5 py-2 text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center gap-1.5 ${
+                onClick={() => handleConfirmLifecycleModal(false)}
+                className={`px-4 py-2 text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center gap-1.5 ${
                   lifecycleModal.action === 'CHECK_IN'
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                     : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -1144,8 +1212,8 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>
                   {lifecycleModal.action === 'CHECK_IN'
-                    ? (language === 'hi' ? 'चेक-इन दर्ज करें (Confirm)' : 'Confirm Check-In')
-                    : (language === 'hi' ? 'चेक-आउट दर्ज करें (Confirm)' : 'Confirm Check-Out')}
+                    ? (language === 'hi' ? 'चेक-इन दर्ज करें' : 'Confirm Check-In')
+                    : (language === 'hi' ? 'केवल चेक-आउट' : 'Check-Out Only')}
                 </span>
               </button>
             </div>

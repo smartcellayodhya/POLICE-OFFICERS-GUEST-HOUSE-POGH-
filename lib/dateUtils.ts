@@ -67,12 +67,18 @@ export function formatToISODate(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function extractDateOnly(dateStr: string): string {
+  return String(dateStr || '').trim().slice(0, 10);
+}
+
 export function getDatesInRange(startDateStr: string, endDateStr: string): string[] {
   const dates: string[] = [];
-  const start = new Date(startDateStr + 'T00:00:00');
-  const end = new Date(endDateStr + 'T00:00:00');
+  const startIso = extractDateOnly(startDateStr);
+  const endIso = extractDateOnly(endDateStr);
+  const start = new Date(startIso + 'T00:00:00');
+  const end = new Date(endIso + 'T00:00:00');
 
-  if (isNaN(start.getTime()) || isNaN(end.getTime())) return [startDateStr];
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return startIso ? [startIso] : [];
 
   const current = new Date(start);
   while (current <= end) {
@@ -88,10 +94,12 @@ export function getDatesInRange(startDateStr: string, endDateStr: string): strin
  * Same day (12th to 12th) = 1 Day.
  */
 export function calculateStayNights(startDateStr: string, endDateStr: string): number {
-  if (!startDateStr || !endDateStr) return 1;
-  if (startDateStr === endDateStr) return 1;
-  const start = new Date(startDateStr + 'T00:00:00');
-  const end = new Date(endDateStr + 'T00:00:00');
+  const startIso = extractDateOnly(startDateStr);
+  const endIso = extractDateOnly(endDateStr);
+  if (!startIso || !endIso) return 1;
+  if (startIso === endIso) return 1;
+  const start = new Date(startIso + 'T00:00:00');
+  const end = new Date(endIso + 'T00:00:00');
   if (isNaN(start.getTime()) || isNaN(end.getTime())) return 1;
   const diffDays = Math.round((end.getTime() - start.getTime()) / 86400000);
   return diffDays > 0 ? diffDays : 1;
@@ -103,12 +111,14 @@ export function calculateStayNights(startDateStr: string, endDateStr: string): n
  * For same day (12th to 12th), returns ['2026-09-12'].
  */
 export function getStayDates(startDateStr: string, endDateStr: string): string[] {
-  if (!startDateStr) return [];
-  if (!endDateStr || startDateStr === endDateStr) return [startDateStr];
-  
-  const start = new Date(startDateStr + 'T00:00:00');
-  const end = new Date(endDateStr + 'T00:00:00');
-  if (isNaN(start.getTime()) || isNaN(end.getTime())) return [startDateStr];
+  const startIso = extractDateOnly(startDateStr);
+  const endIso = extractDateOnly(endDateStr);
+  if (!startIso) return [];
+  if (!endIso || startIso === endIso) return [startIso];
+
+  const start = new Date(startIso + 'T00:00:00');
+  const end = new Date(endIso + 'T00:00:00');
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return [startIso];
 
   const dates: string[] = [];
   const current = new Date(start);
@@ -116,6 +126,6 @@ export function getStayDates(startDateStr: string, endDateStr: string): string[]
     dates.push(formatToISODate(current));
     current.setDate(current.getDate() + 1);
   }
-  return dates.length > 0 ? dates : [startDateStr];
+  return dates.length > 0 ? dates : [startIso];
 }
 

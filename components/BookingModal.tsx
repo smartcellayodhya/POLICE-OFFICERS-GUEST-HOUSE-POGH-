@@ -358,7 +358,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       );
 
       const trimmedName = guestName.trim();
-      const finalGuestName = nameHonorific && !/^(श्री|श्रीमती|सुश्री|डॉ०|डाॅ०|डा०|डॉक्टर|Dr\.?|Mrs\.?|Ms\.?|Mr\.?|Shri)/i.test(trimmedName)
+      const hasHonorific = /^(श्री|श्रीमती|सुश्री|डॉ०|डाॅ०|डा०|डॉक्टर|Dr\.?|Mrs\.?|Ms\.?|Mr\.?|Shri)/i.test(trimmedName);
+      const finalGuestName = !isMaintenance && nameHonorific && !hasHonorific
         ? `${nameHonorific} ${trimmedName}`
         : trimmedName;
 
@@ -715,7 +716,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 placeholder="10:00 AM"
                 className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white font-mono"
               />
-              <div className="flex items-center gap-1 mt-1">
+              <div className="flex items-center flex-wrap gap-1 mt-1">
                 {['10:00 AM', '12:00 PM', '02:00 PM', '06:00 PM'].map((tVal) => (
                   <button
                     key={tVal}
@@ -755,7 +756,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 placeholder="02:00 PM"
                 className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white font-mono"
               />
-              <div className="flex items-center gap-1 mt-1">
+              <div className="flex items-center flex-wrap gap-1 mt-1">
                 {['10:00 AM', '12:00 PM', '02:00 PM', '06:00 PM'].map((tVal) => (
                   <button
                     key={tVal}
@@ -910,16 +911,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 }
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={suit.id}
                     onClick={() => handleSuitToggle(suit.id)}
-                    className={`cursor-pointer rounded-xl p-2.5 border-2 transition flex flex-col justify-between select-none ${
+                    className={`min-h-[68px] text-left cursor-pointer rounded-xl p-2.5 border-2 transition flex flex-col justify-between select-none focus:outline-none focus:ring-2 focus:ring-amber-500/40 ${
                       isSelected
                         ? 'border-amber-500 bg-amber-50 font-bold text-amber-950 shadow-xs ring-2 ring-amber-400/20'
                         : 'border-emerald-200 hover:border-emerald-400 bg-white hover:bg-emerald-50/30 text-slate-800'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-1 w-full">
                       <span className="text-xs sm:text-sm font-extrabold text-slate-900">
                         {suit.name}
                       </span>
@@ -930,7 +932,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       )}
                     </div>
 
-                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-center">
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-center w-full">
                       <span
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded text-center w-full ${
                           isSelected
@@ -943,7 +945,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                           : (language === 'hi' ? 'उपलब्ध' : 'Available')}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -1084,6 +1086,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                     setMobileNumber('');
                     setReference('SSP SIR');
                     setMealStatus('PAID');
+                    setManualAmount('');
                   }
                 }}
                 className="w-4 h-4 text-purple-600 rounded border-slate-300 focus:ring-purple-500"

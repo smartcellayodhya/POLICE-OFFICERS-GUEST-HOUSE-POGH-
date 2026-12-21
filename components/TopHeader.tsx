@@ -24,6 +24,7 @@ interface TopHeaderProps {
   onOpenBookingModal: () => void;
   onOpenAuditLog?: () => void;
   onOpenMonthlyCollection?: () => void;
+  onOpenChangePassword?: () => void;
   onLogout: () => void;
   pendingRequestsCount?: number;
   onNavigateToRequests?: () => void;
@@ -36,6 +37,7 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
   onOpenBookingModal,
   onOpenAuditLog,
   onOpenMonthlyCollection,
+  onOpenChangePassword,
   onLogout,
   pendingRequestsCount = 0,
   onNavigateToRequests,
@@ -124,7 +126,7 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs font-sans">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs font-sans pt-safe">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-4">
           
           {/* Left: Mobile Menu Toggle & Clean Title */}
@@ -141,7 +143,7 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
               <div className="text-xs font-black text-slate-900 tracking-tight leading-tight">
                 POGH AYD
               </div>
-              <div className="text-[10px] text-slate-500 font-semibold leading-tight truncate max-w-[125px]">
+              <div className="text-[10px] text-slate-500 font-semibold leading-tight truncate max-w-[100px]">
                 {getTitle()}
               </div>
             </div>
@@ -219,6 +221,7 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
               onLogout={onLogout}
               onOpenAuditLog={onOpenAuditLog}
               onOpenMonthlyCollection={onOpenMonthlyCollection}
+              onOpenChangePassword={onOpenChangePassword}
             />
 
           </div>

@@ -119,10 +119,13 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     }
   };
 
+  const [originalCheckOutDate, setOriginalCheckOutDate] = useState('');
+
   useEffect(() => {
     if (booking && isOpen) {
       const { title, cleanName } = splitGuestNameHonorific(booking.guest_name || '');
-      setNameHonorific(title || 'श्री');
+      const isMaint = booking.status === 'MAINTENANCE' || !!booking.is_maintenance;
+      setNameHonorific(isMaint ? title : title || '');
       setGuestName(cleanName || booking.guest_name || '');
       setMobileNumber(booking.mobile_number || '');
       const savedRef = booking.reference || 'SSP SIR';
@@ -141,12 +144,25 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       const sHours = extractStayHoursFromNotes(booking.notes) || booking.stay_hours || calculateStayHours(booking.check_in_time, booking.check_out_time);
       setHourlyHours(sHours > 0 ? sHours : 4);
       const hrRate = extractHourlyRateFromNotes(booking.notes) || booking.hourly_rate;
-      setHourlyRate(hrRate ? String(hrRate) : '');
+      const noteRate = extractRatePerRoomFromNotes(booking.notes);
+      // Avoid dual-filling both hourlyRate & manualAmount when flat override exists
+      setHourlyRate(hrRate && noteRate === 0 ? String(hrRate) : '');
 
+      const sortedRelDates = relatedBookings.map((b) => b.booking_date).filter(Boolean).sort();
       const noteCin = extractCheckInDateFromNotes(booking.notes);
       const noteCout = extractCheckOutDateFromNotes(booking.notes);
-      setCheckInDate(noteCin || booking.booking_date);
-      setCheckOutDate(noteCout || booking.booking_date);
+      const resolvedCin = noteCin || sortedRelDates[0] || booking.booking_date;
+      let resolvedCout = noteCout || sortedRelDates[sortedRelDates.length - 1] || booking.booking_date;
+      if (!isHr && !noteCout && sortedRelDates.length > 1) {
+        const lastD = new Date(resolvedCout + 'T00:00:00');
+        if (!isNaN(lastD.getTime())) {
+          lastD.setDate(lastD.getDate() + 1);
+          resolvedCout = formatToISODate(lastD);
+        }
+      }
+      setCheckInDate(resolvedCin);
+      setCheckOutDate(resolvedCout);
+      setOriginalCheckOutDate(resolvedCout);
 
       setSelectedSuits({
         suit_1: isSuitAllocatedInBooking(booking, 'suit_1'),
@@ -156,10 +172,9 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         suit_5: isSuitAllocatedInBooking(booking, 'suit_5'),
       });
 
-      const noteRate = extractRatePerRoomFromNotes(booking.notes);
       const suitRate = getMaxSuiteRate(booking);
       const activeRate = noteRate > 0 ? noteRate : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
-      setManualAmount(activeRate > 0 ? String(activeRate) : '');
+      setManualAmount(!hrRate || noteRate > 0 ? (activeRate > 0 ? String(activeRate) : '') : '');
 
       setMealStatus(booking.meal_type_status || 'PAID');
       setStatus(booking.status || 'CONFIRMED');
@@ -167,7 +182,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       setNotes(cleanNotesText(booking.notes));
       setApplyToAll(relatedBookings.length > 1);
     }
-  }, [isOpen, booking?.id]);
+  }, [isOpen, booking?.id, relatedBookings]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -217,7 +232,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     setSelectedSuits((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Automatically uncheck any suit that becomes booked if the user changes the dates
+  // Automatically uncheck only suites newly conflicted on edited dates/times
   useEffect(() => {
     setSelectedSuits((prev) => {
       let changed = false;
@@ -233,7 +248,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       });
       return changed ? next : prev;
     });
-  }, [checkInDate, checkOutDate, checkInTime, checkOutTime, stayType]);
+  }, [getSuitAvailability]);
 
   const bookingRef =
     (booking?.group_id) ||
@@ -416,12 +431,16 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         collected_by: safeCollectedBy,
       };
 
-      // Include booking_date for single-day/hourly bookings or single record edits
-      if (!applyToAll || relatedBookings.length <= 1) {
+      const datesChangedOrExtended =
+        stayDates.length !== relatedBookings.length ||
+        stayDates.some((d, idx) => relatedBookings[idx]?.booking_date !== d);
+
+      // Include booking_date for single-day updates that don't sync dates
+      if (!applyToAll && !datesChangedOrExtended && relatedBookings.length <= 1) {
         updatedData.booking_date = checkInDate;
       }
 
-      await onSave(updatedData, applyToAll && relatedBookings.length > 1, stayDates);
+      await onSave(updatedData, (applyToAll && relatedBookings.length > 1) || datesChangedOrExtended, stayDates);
       
       logActivity(
         'UPDATE',
@@ -910,16 +929,17 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 }
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={suit.id}
                     onClick={() => handleSuitToggle(suit.id)}
-                    className={`cursor-pointer rounded-xl p-2.5 border-2 transition flex flex-col justify-between select-none ${
+                    className={`min-h-[68px] text-left cursor-pointer rounded-xl p-2.5 border-2 transition flex flex-col justify-between select-none focus:outline-none focus:ring-2 focus:ring-amber-500/40 ${
                       isSelected
                         ? 'border-amber-500 bg-amber-50 font-bold text-amber-950 shadow-xs ring-2 ring-amber-400/20'
                         : 'border-emerald-200 hover:border-emerald-400 bg-white hover:bg-emerald-50/30 text-slate-800'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-1 w-full">
                       <span className="text-xs sm:text-sm font-extrabold text-slate-900">
                         {suit.name}
                       </span>
@@ -930,7 +950,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                       )}
                     </div>
 
-                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-center">
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-center w-full">
                       <span
                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded text-center w-full ${
                           isSelected
@@ -943,7 +963,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                           : (language === 'hi' ? 'उपलब्ध' : 'Available')}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -1119,8 +1139,13 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setStatus('CONFIRMED')}
-                className={`py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer border ${
+                onClick={() => {
+                  setStatus('CONFIRMED');
+                  if (originalCheckOutDate && originalCheckOutDate >= checkInDate) {
+                    setCheckOutDate(originalCheckOutDate);
+                  }
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer border ${
                   status === 'CONFIRMED'
                     ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
                     : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'

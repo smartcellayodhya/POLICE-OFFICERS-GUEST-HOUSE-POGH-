@@ -17,7 +17,7 @@ export default function NotFound() {
         <Building2 className="w-8 h-8 text-amber-400" />
       </div>
       <h1 className="text-2xl sm:text-3xl font-black mb-2 tracking-wide">
-        पुलिस ऑफिसर्स गेस्ट हाउस (POGH)
+        पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD)
       </h1>
       <p className="text-slate-400 text-xs sm:text-sm mb-6 max-w-md">
         पेज लोड हो रहा है... आपको मुख्य पोर्टल डैशबोर्ड पर भेजा जा रहा है।

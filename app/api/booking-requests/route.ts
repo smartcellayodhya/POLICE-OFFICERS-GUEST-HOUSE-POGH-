@@ -3,8 +3,16 @@ import { getAuthenticatedUser } from '@/lib/serverAuth';
 import { getServerSupabaseClient, isServiceRoleConfigured } from '@/lib/supabaseServer';
 import { Booking, BookingRequest } from '@/lib/types';
 import { getStayDates } from '@/lib/dateUtils';
-import { generateBookingRef, generateDispatchNumber, encodeNotesWithMeta } from '@/lib/bookingUtils';
+import {
+  generateBookingRef,
+  generateDispatchNumber,
+  encodeNotesWithMeta,
+  findConflictingBooking,
+  parseBookingMeta,
+  calculateStayHours,
+} from '@/lib/bookingUtils';
 import { generateRequestNumber } from '@/lib/requestUtils';
+import { SUITS } from '@/lib/constants';
 
 // ─────────────────────────────────────────────────────────────
 // GET /api/booking-requests:
@@ -24,11 +32,12 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Public Tracking Query (Secure & Exact Match to Prevent Data Leakage)
+    // Public Tracking Query (Secure & Exact Match with Normalized 10-digit Mobile)
     if (trackQuery) {
       const clean = trackQuery.trim();
       const cleanMobile = clean.replace(/\D/g, '');
-      const isMobileQuery = cleanMobile.length === 10;
+      const normalizedMobile = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : '';
+      const isMobileQuery = normalizedMobile.length === 10 && clean.length >= 10 && /^[\d+\-\s()]+$/.test(clean);
 
       // Enforce strict query constraints: either a full 10-digit mobile or a valid Request ID (min 6 chars)
       if (!isMobileQuery && clean.length < 6) {
@@ -42,10 +51,14 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      let queryBuilder = client.from('pogh_booking_requests').select('*');
+      let queryBuilder = client
+        .from('pogh_booking_requests')
+        .select(
+          'id, request_number, guest_name, designation, department, mobile_number, reference, purpose, check_in_date, check_out_date, check_in_time, check_out_time, stay_type, number_of_guests, status, approved_suits, approved_booking_id, rejection_reason, action_at, created_at, updated_at'
+        );
 
       if (isMobileQuery) {
-        queryBuilder = queryBuilder.eq('mobile_number', cleanMobile);
+        queryBuilder = queryBuilder.eq('mobile_number', normalizedMobile);
       } else {
         queryBuilder = queryBuilder.ilike('request_number', clean);
       }
@@ -148,6 +161,20 @@ export async function POST(req: NextRequest) {
     }
 
     const client = getServerSupabaseClient();
+    if (!client) {
+      return NextResponse.json(
+        { success: false, error: 'डेटाबेस सर्वर उपलब्ध नहीं है। कृपया एडमिन से संपर्क करें।' },
+        { status: 503 }
+      );
+    }
+
+    if (check_out_date < check_in_date) {
+      return NextResponse.json(
+        { success: false, error: 'प्रस्थान तिथि (Check-out Date) आगमन तिथि से पूर्व नहीं हो सकती।' },
+        { status: 400 }
+      );
+    }
+
     const reqNumber = generateRequestNumber();
 
     const requestPayload = {
@@ -238,13 +265,28 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const { action, requestId } = body;
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, error: 'Invalid JSON request body' },
+        { status: 400 }
+      );
+    }
+    const { action, requestId } = body || {};
 
     if (!requestId || !action) {
       return NextResponse.json(
         { success: false, error: 'requestId and action are required' },
         { status: 400 }
+      );
+    }
+
+    if (!isServiceRoleConfigured()) {
+      return NextResponse.json(
+        { success: false, error: 'सर्वर पर SUPABASE_SERVICE_ROLE_KEY कॉन्फ़िगर नहीं है।' },
+        { status: 500 }
       );
     }
 
@@ -259,6 +301,22 @@ export async function PUT(req: NextRequest) {
     // ACTION: REJECT
     if (action === 'REJECT') {
       const { rejectionReason = 'कमरे अनुपलब्ध हैं' } = body;
+      const { data: existingReq, error: fetchErr } = await client
+        .from('pogh_booking_requests')
+        .select('id, status')
+        .eq('id', requestId)
+        .maybeSingle();
+
+      if (fetchErr || !existingReq) {
+        return NextResponse.json({ success: false, error: 'अनुरोध रिकॉर्ड नहीं मिला।' }, { status: 404 });
+      }
+      if (existingReq.status === 'APPROVED') {
+        return NextResponse.json(
+          { success: false, error: 'स्वीकृत हो चुके अनुरोध को यहाँ से अस्वीकार नहीं किया जा सकता। कृपया बुकिंग पंजिका से निरस्त करें।' },
+          { status: 400 }
+        );
+      }
+
       const { error } = await client
         .from('pogh_booking_requests')
         .update({
@@ -268,7 +326,8 @@ export async function PUT(req: NextRequest) {
           action_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
-        .eq('id', requestId);
+        .eq('id', requestId)
+        .neq('status', 'APPROVED');
 
       if (error) {
         console.error('Failed to reject booking request:', error);
@@ -313,10 +372,54 @@ export async function PUT(req: NextRequest) {
         );
       }
 
+      if (request.status === 'REJECTED') {
+        return NextResponse.json(
+          { success: false, error: 'अस्वीकृत अनुरोध को सीधे स्वीकृत नहीं किया जा सकता।' },
+          { status: 400 }
+        );
+      }
+
       // 2. Prepare Confirmed Booking Records
       const checkInDate = request.check_in_date;
       const checkOutDate = request.check_out_date;
-      const stayDates = request.stay_type === 'HOURLY' ? [checkInDate] : getStayDates(checkInDate, checkOutDate);
+      const isHourlyReq = request.stay_type === 'HOURLY';
+      const stayDates = isHourlyReq ? [checkInDate] : getStayDates(checkInDate, checkOutDate);
+      const stayHoursVal = isHourlyReq
+        ? Number(body.stayHours) || calculateStayHours(request.check_in_time || '10:00 AM', request.check_out_time || '02:00 PM') || 4
+        : undefined;
+      const hourlyRateVal = isHourlyReq && Number(body.hourlyRate) > 0 ? Number(body.hourlyRate) : undefined;
+
+      // Server-side conflict validation across stay dates
+      const { data: activeDayRows } = await client
+        .from('pogh_bookings')
+        .select('*')
+        .in('booking_date', stayDates);
+      const existingOnDates = (activeDayRows || []).map((r: any) => ({
+        ...r,
+        suit_5: Number(r.suit_5) > 0 ? Number(r.suit_5) : (parseBookingMeta(r.notes).suit5 || 0),
+      })) as Booking[];
+
+      for (const sId of assignedSuits) {
+        const conflict = findConflictingBooking(
+          existingOnDates,
+          sId,
+          stayDates,
+          undefined,
+          request.check_in_time,
+          request.check_out_time,
+          isHourlyReq
+        );
+        if (conflict.isBooked && conflict.booking) {
+          const sName = SUITS.find((s) => s.id === sId)?.name || sId;
+          return NextResponse.json(
+            {
+              success: false,
+              error: `${sName} दिनांक ${conflict.conflictingDate} को ${conflict.booking.guest_name} के लिए पहले से आरक्षित है।`,
+            },
+            { status: 409 }
+          );
+        }
+      }
       
       // 2. Fetch existing bookings to reliably generate next sequential booking reference and dispatch number
       const { data: dbBookings } = await client
@@ -367,8 +470,8 @@ export async function PUT(req: NextRequest) {
         undefined,
         undefined,
         request.stay_type,
-        undefined,
-        undefined,
+        stayHoursVal,
+        hourlyRateVal,
         request.check_in_time || '12:00 PM',
         request.check_out_time || '12:00 PM',
         undefined,
@@ -397,6 +500,8 @@ export async function PUT(req: NextRequest) {
         check_in_time: request.check_in_time || '12:00 PM',
         check_out_time: request.check_out_time || '12:00 PM',
         booking_type: request.stay_type || 'STANDARD',
+        stay_hours: stayHoursVal,
+        hourly_rate: hourlyRateVal,
         notes: encodedNotes,
       }));
 
@@ -426,8 +531,8 @@ export async function PUT(req: NextRequest) {
 
       const primaryBookingId = insertedBookings && insertedBookings[0] ? insertedBookings[0].id : null;
 
-      // 3. Mark request as APPROVED
-      await client
+      // 3. Mark request as APPROVED and check DB status error
+      const { error: reqUpdateErr } = await client
         .from('pogh_booking_requests')
         .update({
           status: 'APPROVED',
@@ -438,6 +543,14 @@ export async function PUT(req: NextRequest) {
           updated_at: new Date().toISOString(),
         })
         .eq('id', requestId);
+
+      if (reqUpdateErr) {
+        console.error('Failed updating pogh_booking_requests status after insert:', reqUpdateErr);
+        return NextResponse.json(
+          { success: false, error: `बुकिंग बन गई लेकिन अनुरोध की स्थिति APPROVED अपडेट नहीं हो सकी: ${reqUpdateErr.message}` },
+          { status: 500 }
+        );
+      }
 
       return NextResponse.json({
         success: true,

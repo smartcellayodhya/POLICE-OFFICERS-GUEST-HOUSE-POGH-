@@ -101,39 +101,9 @@ export async function apiSubmitBookingRequest(
     }
     return data;
   } catch (err: any) {
-    // Fallback: create locally
-    const fallbackNumber = generateRequestNumber();
-    const fallbackRequest: BookingRequest = {
-      id: `req-local-${Date.now()}`,
-      request_number: fallbackNumber,
-      guest_name: requestData.guest_name || '',
-      designation: requestData.designation,
-      department: requestData.department,
-      mobile_number: requestData.mobile_number || '',
-      email: requestData.email,
-      id_proof_type: requestData.id_proof_type,
-      id_proof_number: requestData.id_proof_number,
-      reference: requestData.reference || 'SSP SIR',
-      purpose: requestData.purpose || '',
-      check_in_date: requestData.check_in_date || '',
-      check_out_date: requestData.check_out_date || '',
-      check_in_time: requestData.check_in_time || '12:00 PM',
-      check_out_time: requestData.check_out_time || '12:00 PM',
-      stay_type: requestData.stay_type || 'STANDARD',
-      requested_suits: requestData.requested_suits || [],
-      number_of_guests: requestData.number_of_guests || 1,
-      status: 'PENDING',
-      notes: requestData.notes,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    const existing = getLocalBookingRequests();
-    saveLocalBookingRequests([fallbackRequest, ...existing]);
-
     return {
-      success: true,
-      request_number: fallbackNumber,
-      request: fallbackRequest,
+      success: false,
+      error: err?.message || 'नेटवर्क समस्या के कारण सर्वर से संपर्क नहीं हो सका। कृपया इंटरनेट जांचकर पुनः प्रयास करें।',
     };
   }
 }
@@ -147,16 +117,16 @@ export async function apiTrackBookingRequest(query: string): Promise<{
   try {
     const res = await fetch(`/api/booking-requests?track=${encodeURIComponent(query.trim())}`);
     const data = await res.json();
+    if (!res.ok) {
+      return { success: false, error: data?.error || `ट्रैकिंग विफल (${res.status})`, requests: [] };
+    }
     return data;
   } catch (err: any) {
-    const cached = getLocalBookingRequests();
-    const clean = query.trim().toUpperCase();
-    const filtered = cached.filter(
-      (r) =>
-        r.request_number.toUpperCase().includes(clean) ||
-        r.mobile_number.includes(clean)
-    );
-    return { success: true, requests: filtered };
+    return {
+      success: false,
+      error: err?.message || 'सर्वर से ट्रैकिंग स्थिति प्राप्त करने में नेटवर्क समस्या हुई।',
+      requests: [],
+    };
   }
 }
 
