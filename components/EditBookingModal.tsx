@@ -233,7 +233,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       });
       return changed ? next : prev;
     });
-  }, [checkInDate, checkOutDate]);
+  }, [checkInDate, checkOutDate, checkInTime, checkOutTime, stayType]);
 
   const bookingRef =
     (booking?.group_id) ||
@@ -303,8 +303,8 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     }
 
     if (stayType === 'STANDARD') {
-      if (checkOutDate <= checkInDate) {
-        alert(language === 'hi' ? 'प्रस्थान तिथि (Check-out Date) आगमन तिथि से अगले दिन की होनी चाहिए।' : 'Check-out date must be after check-in date.');
+      if (checkOutDate < checkInDate) {
+        alert(language === 'hi' ? 'प्रस्थान तिथि (Check-out Date) आगमन तिथि से पूर्व की नहीं हो सकती।' : 'Check-out date cannot be before check-in date.');
         return;
       }
     } else {
@@ -467,11 +467,11 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         
         {/* Header */}
@@ -1016,13 +1016,30 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
               </>
             ) : (
               <>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <label className="text-xs font-bold text-slate-800">
                     {language === 'hi' ? 'प्रति कमरा दैनिक किराया (₹)' : 'Room Rent Per Day (₹)'}
                   </label>
-                  <span className="text-[11px] text-slate-500 font-medium">
-                    {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { val: '0', label: language === 'hi' ? '₹0 (निःशुल्क)' : '₹0 Free' },
+                      { val: '800', label: '₹800' },
+                      { val: '1200', label: '₹1,200' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() => setManualAmount(preset.val)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition cursor-pointer ${
+                          manualAmount === preset.val
+                            ? 'bg-amber-500 text-slate-950 border-amber-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-sm">₹</span>
@@ -1121,6 +1138,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
               <option value="CONFIRMED">{t('confirmed')}</option>
               <option value="CHECKED_IN">{t('checkedIn')}</option>
               <option value="CHECKED_OUT">{t('checkedOut')}</option>
+              <option value="MAINTENANCE">{language === 'hi' ? 'मरम्मत / ब्लॉक' : 'Maintenance / Block'}</option>
               <option value="CANCELLED">{t('cancelled')}</option>
             </select>
           </div>

@@ -330,13 +330,29 @@ export async function PUT(req: NextRequest) {
       const finalDispatchNo = dispatchNo || generateDispatchNumber(existingForRefs);
       const guestReference = reference || request.reference || 'SSP SIR';
 
-      // Compute suit amounts
-      const suit1Amt = assignedSuits.includes('suit_1') ? Number(suitRates['suit_1'] ?? 800) : 0;
-      const suit2Amt = assignedSuits.includes('suit_2') ? Number(suitRates['suit_2'] ?? 800) : 0;
-      const suit3Amt = assignedSuits.includes('suit_3') ? Number(suitRates['suit_3'] ?? 800) : 0;
-      const suit4Amt = assignedSuits.includes('suit_4') ? Number(suitRates['suit_4'] ?? 1200) : 0;
-      const suit5Amt = assignedSuits.includes('suit_5') ? Number(suitRates['suit_5'] ?? 800) : 0;
-      const perDayTotal = suit1Amt + suit2Amt + suit3Amt + suit4Amt + suit5Amt;
+      // Compute per-day tariff sum and room occupancy flags (1 marks free/govt occupancy)
+      const suit1Rate = assignedSuits.includes('suit_1') ? Number(suitRates['suit_1'] ?? 800) : 0;
+      const suit2Rate = assignedSuits.includes('suit_2') ? Number(suitRates['suit_2'] ?? 800) : 0;
+      const suit3Rate = assignedSuits.includes('suit_3') ? Number(suitRates['suit_3'] ?? 800) : 0;
+      const suit4Rate = assignedSuits.includes('suit_4') ? Number(suitRates['suit_4'] ?? 1200) : 0;
+      const suit5Rate = assignedSuits.includes('suit_5') ? Number(suitRates['suit_5'] ?? 800) : 0;
+
+      const suit1Amt = assignedSuits.includes('suit_1') ? Math.max(1, suit1Rate) : 0;
+      const suit2Amt = assignedSuits.includes('suit_2') ? Math.max(1, suit2Rate) : 0;
+      const suit3Amt = assignedSuits.includes('suit_3') ? Math.max(1, suit3Rate) : 0;
+      const suit4Amt = assignedSuits.includes('suit_4') ? Math.max(1, suit4Rate) : 0;
+      const suit5Amt = assignedSuits.includes('suit_5') ? Math.max(1, suit5Rate) : 0;
+      const perDayTotal = suit1Rate + suit2Rate + suit3Rate + suit4Rate + suit5Rate;
+
+      const activeSuitRates = [
+        assignedSuits.includes('suit_1') ? suit1Rate : null,
+        assignedSuits.includes('suit_2') ? suit2Rate : null,
+        assignedSuits.includes('suit_3') ? suit3Rate : null,
+        assignedSuits.includes('suit_4') ? suit4Rate : null,
+        assignedSuits.includes('suit_5') ? suit5Rate : null,
+      ].filter((r): r is number => r !== null);
+      const uniqueActiveRates = new Set(activeSuitRates);
+      const uniformRoomRate = uniqueActiveRates.size === 1 ? activeSuitRates[0] : undefined;
 
       const encodedNotes = encodeNotesWithMeta(
         `${notes ? notes + ' | ' : ''}Approved from Request: ${request.request_number}${request.designation ? ` (${request.designation})` : ''}`,
@@ -344,7 +360,7 @@ export async function PUT(req: NextRequest) {
         finalDispatchNo,
         checkInDate,
         checkOutDate,
-        perDayTotal,
+        uniformRoomRate,
         undefined,
         undefined,
         undefined,

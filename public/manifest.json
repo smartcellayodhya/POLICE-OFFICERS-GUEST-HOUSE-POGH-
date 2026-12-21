@@ -1,10 +1,10 @@
 {
-  "name": "Police Officers Guest House - Ayodhya",
-  "short_name": "POGH Ayodhya",
-  "description": "Police Officers Guest House, SSP Office Ayodhya Portal",
+  "name": "POGH AYD - Police Officers Guest House",
+  "short_name": "POGH AYD",
+  "description": "Police Officers Guest House (POGH AYD), SSP Office Ayodhya Portal",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
+  "background_color": "#0f172a",
   "theme_color": "#0f172a",
   "orientation": "portrait-primary",
   "icons": [
@@ -12,13 +12,25 @@
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192-maskable.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/apple-touch-icon.png",

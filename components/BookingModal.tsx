@@ -438,11 +438,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         
         {/* Header with Reference and Dispatch */}
@@ -1015,16 +1015,37 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </>
             ) : (
               <>
-                <div>
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <label className="text-xs font-bold text-slate-800">
                     {language === 'hi' ? 'प्रति कमरा दैनिक किराया (₹)' : 'Room Rent Per Day (₹)'}
                   </label>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { val: '0', label: language === 'hi' ? '₹0 (निःशुल्क)' : '₹0 Free' },
+                      { val: '800', label: '₹800' },
+                      { val: '1200', label: '₹1,200' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() => setManualAmount(preset.val)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition cursor-pointer ${
+                          manualAmount === preset.val
+                            ? 'bg-amber-500 text-slate-950 border-amber-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-sm">₹</span>
                   <input
                     type="number"
                     min="0"
+                    inputMode="numeric"
                     value={manualAmount}
                     onChange={(e) => setManualAmount(e.target.value)}
                     placeholder={language === 'hi' ? 'लागू कमरा किराया दर दर्ज करें' : 'Enter room rent per day'}

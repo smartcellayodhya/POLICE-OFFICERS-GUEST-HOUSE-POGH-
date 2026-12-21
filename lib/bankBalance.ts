@@ -29,7 +29,7 @@ export const DEFAULT_BANK_BALANCE: BankBalanceRecord = {
   id: SINGLETON_BANK_BALANCE_ID,
   account_name: 'भारतीय स्टेट बैंक (SBI) - पुलिस ऑफिसर्स गेस्ट हाउस संचालन खाता',
   account_number: 'XXXX4589',
-  current_balance: 145000,
+  current_balance: 0,
   as_of_date: new Date().toISOString().slice(0, 10),
   notes: 'पासबुक प्रविष्टि के अनुसार',
   updated_by: 'SSP Office Administrator',

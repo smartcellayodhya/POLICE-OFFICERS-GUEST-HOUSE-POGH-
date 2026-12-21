@@ -102,7 +102,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
             </button>
 
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-white p-1.5 shadow-md flex-shrink-0 flex items-center justify-center border border-amber-400/50">
+              <div className="w-12 h-12 rounded-full bg-white p-2.5 shadow-md flex-shrink-0 flex items-center justify-center border border-amber-400/50 overflow-hidden">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/up_police_logo.png"
@@ -119,7 +119,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
                   )}
                 </h2>
                 <p className="text-[11px] text-amber-400 font-bold mt-0.5">
-                  {t('ayodhyaPolice')}
+                  POGH AYD • {t('ayodhyaPolice')}
                 </p>
               </div>
             </div>

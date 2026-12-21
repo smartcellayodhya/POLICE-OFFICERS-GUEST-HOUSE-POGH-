@@ -22,12 +22,19 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
-  title: 'POGH Ayodhya - Police Officers Guest House Portal',
-  description: 'Official Booking & Room Management System for Police Officers Guest House, Ayodhya',
+  title: 'POGH AYD - Police Officers Guest House',
+  description: 'Official Booking & Room Management System for Police Officers Guest House (POGH AYD), Ayodhya',
+  applicationName: 'POGH AYD',
   manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'POGH AYD',
+  },
   icons: {
     icon: '/favicon.png',
     apple: '/apple-touch-icon.png',

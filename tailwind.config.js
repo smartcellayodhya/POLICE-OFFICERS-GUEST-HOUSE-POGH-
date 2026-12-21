@@ -26,7 +26,23 @@ module.exports = {
           500: '#F59E0B',
           600: '#D97706',
           700: '#B45309',
-        }
+        },
+        slate: {
+          850: '#172033',
+        },
+      },
+      spacing: {
+        18: '4.5rem',
+      },
+      scale: {
+        98: '0.98',
+      },
+      boxShadow: {
+        '2xs': '0 1px 1px 0 rgb(0 0 0 / 0.04)',
+        xs: '0 1px 2px 0 rgb(0 0 0 / 0.06)',
+      },
+      backdropBlur: {
+        xs: '2px',
       },
       fontFamily: {
         hindi: ['var(--font-hindi)', 'Noto Sans Devanagari', 'sans-serif'],

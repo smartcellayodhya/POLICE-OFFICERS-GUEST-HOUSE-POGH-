@@ -12,6 +12,7 @@ import {
   extractFoodAmountFromNotes,
   extractExpenditureFromNotes,
   extractPaymentModeFromNotes,
+  parseBookingMeta,
   extractCollectedByFromNotes,
   isHourlyBooking,
   extractStayHoursFromNotes,
@@ -19,8 +20,11 @@ import {
   isBankPaymentMode,
   formatGuestDisplayName,
   getAllocatedSuiteNames,
+  getBookingSuiteAmount,
   getMaxSuiteRate,
+  calculateBookingRent,
 } from '@/lib/bookingUtils';
+import { SUITS } from '@/lib/constants';
 import { X, Printer, Download, Receipt, CheckCircle2 } from 'lucide-react';
 import { downloadElementAsPDF, printDocumentDirectly } from '@/lib/pdfUtils';
 import { useLanguage } from '@/lib/languageContext';
@@ -46,7 +50,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   React.useEffect(() => {
     if (booking) {
-      const mode = booking.payment_mode || extractPaymentModeFromNotes(booking.notes) || 'CASH';
+      const meta = parseBookingMeta(booking.notes);
+      const mode =
+        meta.rentPaymentMode ||
+        booking.payment_mode ||
+        meta.paymentMode ||
+        extractPaymentModeFromNotes(booking.notes) ||
+        'CASH';
       setPaymentMode(mode);
     }
   }, [booking]);
@@ -114,25 +124,26 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
 
+  const paidSuiteRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 1);
+  const isMixedRoomRates = paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1;
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
   const suitRateFound = getMaxSuiteRate(booking);
-  const singleRoomRent = metaRoomRate > 0
-    ? metaRoomRate
-    : (suitRateFound > 1
-      ? suitRateFound
-      : (numRooms > 1
-        ? Math.round((Number(booking.total_amount) || 0) / numRooms)
-        : Number(booking.total_amount) || 0));
 
-  const dailyTotalRent = singleRoomRent * numRooms;
+  const dailyTotalRent = calculateBookingRent(booking);
+  const singleRoomRent = isMixedRoomRates
+    ? 0
+    : (numRooms > 0 && dailyTotalRent > 0
+      ? Math.round(dailyTotalRent / numRooms)
+      : (metaRoomRate > 0 ? metaRoomRate : (suitRateFound > 1 ? suitRateFound : 0)));
+
   let totalRentAmount = 0;
   if (isHourly) {
     if (hourlyRate && hourlyRate > 0) {
       totalRentAmount = hourlyRate * stayHours * numRooms;
+    } else if (dailyTotalRent > 0) {
+      totalRentAmount = dailyTotalRent;
     } else if (Number(booking.total_amount) > 0) {
       totalRentAmount = Number(booking.total_amount);
-    } else {
-      totalRentAmount = singleRoomRent * numRooms;
     }
   } else {
     totalRentAmount = dailyTotalRent * totalDays;
@@ -149,9 +160,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const grandTotal = grossTotal <= 0 ? 0 : Math.max(0, grossTotal - expenditure);
   const collectedBy = booking.collected_by || extractCollectedByFromNotes(booking.notes);
 
-  const isBank = isBankPaymentMode(paymentMode);
+  const normalizedMode = (paymentMode || 'CASH').toUpperCase();
+  const isGovtFreeMode = ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(normalizedMode);
+  const isBank = !isGovtFreeMode && isBankPaymentMode(normalizedMode);
   const bankRent = isBank ? totalRentAmount : 0;
-  const cashRent = isBank ? 0 : totalRentAmount;
+  const cashRent = !isGovtFreeMode && !isBank ? totalRentAmount : 0;
 
   const getPaymentModeLabel = (mode?: string) => {
     const m = (mode || '').toUpperCase();
@@ -226,6 +239,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             >
               <option value="CASH">{language === 'hi' ? 'नकद' : 'Cash'}</option>
               <option value="UPI">{language === 'hi' ? 'ऑनलाइन (UPI)' : 'Online (UPI)'}</option>
+              <option value="BANK">{language === 'hi' ? 'बैंक अंतरण (Bank)' : 'Bank Transfer'}</option>
               <option value="GOVT">{language === 'hi' ? 'शासकीय' : 'Govt'}</option>
             </select>
 
@@ -306,7 +320,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Charges Table with horizontal scroll safety on mobile */}
-            <div className="overflow-x-auto w-full mb-4">
+            <div data-pdf-block="true" className="overflow-x-auto w-full mb-4">
               <table className="w-full min-w-[450px] sm:min-w-0 text-xs border border-slate-300">
                 <thead>
                   <tr className="bg-slate-800 text-white font-bold text-left">
@@ -336,7 +350,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                           `₹${totalRentAmount} (फ्लैट दर)`
                         )
                       ) : (
-                        singleRoomRent > 0 ? (numRooms > 1 ? `₹${singleRoomRent} × ${numRooms} = ₹${dailyTotalRent}` : `₹${singleRoomRent}`) : 'As per applicable'
+                        dailyTotalRent > 0
+                          ? (isMixedRoomRates
+                            ? `₹${dailyTotalRent.toLocaleString('en-IN')} (${numRooms} कमरे)`
+                            : (numRooms > 1 ? `₹${singleRoomRent} × ${numRooms} = ₹${dailyTotalRent}` : `₹${singleRoomRent}`))
+                          : 'As per applicable'
                       )}
                     </td>
                     <td className="p-2 border border-slate-300 text-right font-bold font-mono">
@@ -422,7 +440,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Footer Signature Blocks */}
-            <div className="pt-8 grid grid-cols-2 gap-8 text-center text-xs">
+            <div data-pdf-block="true" className="pt-8 grid grid-cols-2 gap-8 text-center text-xs">
               <div>
                 <div className="border-b border-slate-400 w-40 mx-auto mb-1" />
                 <p className="font-bold text-slate-800">हस्ताक्षर अतिथि / अधिकारी</p>

@@ -589,8 +589,9 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       return m.bookings.some(
         (b) =>
           (b.guest_name || '').toLowerCase().includes(q) ||
+          (b.mobile_number || '').includes(q) ||
           (b.reference || '').toLowerCase().includes(q) ||
-          (b.dispatch_no || '').includes(q)
+          (b.dispatch_no || '').toLowerCase().includes(q)
       );
     });
   }, [monthlyData, deferredSearch]);
@@ -1047,7 +1048,24 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {m.bookings.map((b) => {
+                        {(() => {
+                          const q = deferredSearch.toLowerCase().trim();
+                          const monthMatchesQuery =
+                            !q ||
+                            monthHindi.toLowerCase().includes(q) ||
+                            monthEnglish.toLowerCase().includes(q) ||
+                            m.monthKey.includes(q);
+                          const rowsToShow =
+                            monthMatchesQuery
+                              ? m.bookings
+                              : m.bookings.filter(
+                                  (b) =>
+                                    (b.guest_name || '').toLowerCase().includes(q) ||
+                                    (b.mobile_number || '').includes(q) ||
+                                    (b.reference || '').toLowerCase().includes(q) ||
+                                    (b.dispatch_no || '').toLowerCase().includes(q)
+                                );
+                          return rowsToShow.map((b) => {
                           const isPrimary = isPrimaryForStayCharges(b);
                           const rent = calculateBookingRent(b);
                           const food = isPrimary ? calculateBookingFoodAmount(b) : 0;
@@ -1116,7 +1134,8 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                               </td>
                             </tr>
                           );
-                        })}
+                        });
+                        })()}
                       </tbody>
                     </table>
                   </div>
@@ -1451,14 +1470,14 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 const totalLiquidNow = totalInHandNow + bankRecord.current_balance;
 
                 return (
-                  <div style={{ marginTop: '8px', border: '1.5px solid #000000', padding: '6px 10px', background: '#FFFFFF', pageBreakInside: 'avoid', fontSize: '10.5px' }}>
+                  <div data-pdf-block="true" style={{ marginTop: '8px', border: '1.5px solid #000000', padding: '6px 10px', background: '#FFFFFF', pageBreakInside: 'avoid', fontSize: '10.5px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1.5px solid #000000', paddingBottom: '4px', marginBottom: '6px', fontWeight: 800, fontSize: '11.5px' }}>
                       <span>राजकीय वित्तीय समाधान, विगत अवशेष एवं चालू माह लेखा सार (माह: {currMonthName}):</span>
                       <span>पत्रांक: POGH/लेखा-{singleMonthPrintData.monthKey}</span>
                     </div>
 
                     {/* भाग (क): विगत माह लेखा एवं अवशेष (Last Month Carry Forward) */}
-                    <div style={{ background: '#f8fafc', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
+                    <div data-pdf-block="true" style={{ background: '#f8fafc', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
                       <div style={{ fontWeight: 800, fontSize: '11px', color: '#000000', marginBottom: '3px', textDecoration: 'underline' }}>
                         भाग (क) — विगत माह ({prevMonthName}) का लेखा एवं अवशेष स्थिति:
                       </div>
@@ -1506,7 +1525,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                     </div>
 
                     {/* भाग (ख): चालू माह लेखा एवं लेन-देन (Current Month Transactions) */}
-                    <div style={{ background: '#FFFFFF', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
+                    <div data-pdf-block="true" style={{ background: '#FFFFFF', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
                       <div style={{ fontWeight: 800, fontSize: '11px', color: '#000000', marginBottom: '3px', textDecoration: 'underline' }}>
                         भाग (ख) — चालू माह ({currMonthName}) का लेखा एवं वित्तीय स्थिति:
                       </div>
@@ -1554,7 +1573,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                     </div>
 
                     {/* भाग (ग): सर्वकुल समेकित अंतिम अवशेष स्थिति (Closing Balance) */}
-                    <div style={{ background: '#f1f5f9', border: '1.5px solid #000000', padding: '6px 8px' }}>
+                    <div data-pdf-block="true" style={{ background: '#f1f5f9', border: '1.5px solid #000000', padding: '6px 8px' }}>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', alignItems: 'center' }}>
                         <div style={{ borderRight: '1.5px solid #000000', paddingRight: '8px' }}>
                           <div style={{ fontWeight: 800, fontSize: '10.5px' }}>कुल हस्तगत नकद अवशेष (In-Hand):</div>
@@ -1785,7 +1804,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
               </div>
 
               {/* समस्त माह समेकित वित्तीय मिलान स्थिति */}
-              <div style={{ marginTop: '10px', marginBottom: '14px', pageBreakInside: 'avoid', border: '1.5px solid #000000', padding: '7px 10px', background: '#FFFFFF', fontSize: '11px' }}>
+              <div data-pdf-block="true" style={{ marginTop: '10px', marginBottom: '14px', pageBreakInside: 'avoid', border: '1.5px solid #000000', padding: '7px 10px', background: '#FFFFFF', fontSize: '11px' }}>
                 <div style={{ fontWeight: 800, marginBottom: '5px', textTransform: 'uppercase', fontSize: '11.5px' }}>
                   वरिष्ठ अधिकारी महोदय के अवलोकनार्थ सर्वकुल वित्तीय मिलान स्थिति:
                 </div>
@@ -1805,7 +1824,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
           )}
 
           {/* 5. आधिकारिक प्रमाणीकरण एवं प्रतिहस्ताक्षर ब्लॉक (For SSP Sir submission) */}
-          <div style={{ marginTop: '24px', paddingTop: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', fontSize: '11.5px', pageBreakInside: 'avoid' }}>
+          <div data-pdf-block="true" style={{ marginTop: '24px', paddingTop: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', fontSize: '11.5px', pageBreakInside: 'avoid' }}>
             <div style={{ textAlign: 'center', width: '230px' }}>
               <div style={{ height: '36px' }}></div>
               <div style={{ fontWeight: 800, color: '#000000', fontSize: '12.5px' }}>( हस्ताक्षर केयरटेकर / प्रभारी )</div>

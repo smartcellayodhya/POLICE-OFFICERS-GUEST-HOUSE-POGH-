@@ -8,6 +8,14 @@ const CONFIG_KEY_HISTORY = 'pogh_bank_balance_history';
 
 export async function GET(req: NextRequest) {
   try {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, data: null, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const client = getServerSupabaseClient();
     if (!client) {
       return NextResponse.json({
@@ -91,6 +99,18 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = getAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, synced: false, error: 'Unauthorized: कृपया पहले लॉगिन करें।' },
+        { status: 401 }
+      );
+    }
+    if (user.role === 'officer') {
+      return NextResponse.json(
+        { success: false, synced: false, error: 'Forbidden: ड्यूटी अधिकारी को बैंक बैलेंस संशोधित करने का अधिकार नहीं है।' },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
 
     const client = getServerSupabaseClient();

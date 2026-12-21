@@ -575,9 +575,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
             const linkedBooking = existingBookings.find(
               (b) =>
                 (req.approved_booking_id && b.id === req.approved_booking_id) ||
-                (b.notes && b.notes.includes(req.request_number)) ||
-                ((b.guest_name || '').toLowerCase() === (req.guest_name || '').toLowerCase() &&
-                  b.mobile_number === req.mobile_number)
+                (b.notes && b.notes.includes(req.request_number))
             );
 
             return (

@@ -19,6 +19,10 @@ const nextConfig = {
         destination: '/',
       },
       {
+        source: '/requests',
+        destination: '/',
+      },
+      {
         source: '/monthly',
         destination: '/',
       },

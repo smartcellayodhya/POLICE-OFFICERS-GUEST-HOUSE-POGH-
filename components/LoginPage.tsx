@@ -173,7 +173,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
         
         {/* Top Header with Crest */}
         <div className="p-5 sm:p-8 pb-4 sm:pb-5 text-center border-b border-slate-800 relative bg-gradient-to-b from-slate-800/60 to-transparent">
-          <div className="w-20 h-20 sm:w-24 sm:h-24 mx-auto mb-3 rounded-full bg-white p-2 sm:p-2.5 shadow-xl flex items-center justify-center border-2 border-amber-400/50">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 mx-auto mb-3 rounded-full bg-white p-3 sm:p-3.5 shadow-xl flex items-center justify-center border-2 border-amber-400/50 overflow-hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/up_police_logo.png"
@@ -182,6 +182,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
             />
           </div>
           
+          <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[10px] font-black tracking-widest uppercase mb-1.5">
+            POGH AYD
+          </span>
           <h1 className="text-lg sm:text-xl font-black text-white tracking-wide">
             {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस' : 'POLICE OFFICERS GUEST HOUSE'}
           </h1>

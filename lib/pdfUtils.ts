@@ -65,8 +65,8 @@ export async function downloadElementAsPDF({
     (el as HTMLElement).style.boxSizing = 'border-box';
   });
 
-  // Also unhide any nested children having 'hidden' class
-  clone.querySelectorAll('.hidden').forEach((el) => {
+  // Unhide print-only blocks cleanly without breaking flex/grid layout rules
+  clone.querySelectorAll('.print\\:block').forEach((el) => {
     el.classList.remove('hidden');
     (el as HTMLElement).style.display = 'block';
     (el as HTMLElement).style.visibility = 'visible';
@@ -157,11 +157,18 @@ export async function downloadElementAsPDF({
 
     const totalDomHeight = Math.max(clone.scrollHeight, clone.offsetHeight);
 
-    // If total content fits on a single page, render directly
-    if (totalDomHeight <= nominalPageHeightPx + 40) {
+    // If total content fits on a single page (or within 12% for short 1-page certificates/receipts), scale cleanly to fit 1 A4 page without bottom clipping
+    if (totalDomHeight <= nominalPageHeightPx) {
       const imgWidth = maxUsableWidth;
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
       pdf.addImage(canvas.toDataURL('image/png'), 'PNG', margin, margin, imgWidth, imgHeight, undefined, 'FAST');
+    } else if (totalDomHeight <= nominalPageHeightPx * 1.12 && safeDomBreakPoints.length <= 16) {
+      const naturalImgHeight = (canvas.height * maxUsableWidth) / canvas.width;
+      const fitScale = Math.min(1, maxUsableHeight / naturalImgHeight);
+      const drawWidth = maxUsableWidth * fitScale;
+      const drawHeight = naturalImgHeight * fitScale;
+      const xOffset = margin + (maxUsableWidth - drawWidth) / 2;
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', xOffset, margin, drawWidth, drawHeight, undefined, 'FAST');
     } else {
       // Multi-page document: slice page-by-page at safe row boundaries (never cut through a row)
       let currentDomY = 0;
@@ -423,14 +430,28 @@ export function printDocumentDirectly(
   };
 
   const iframeDoc = iframe.contentWindow?.document;
-  if (iframeDoc && 'fonts' in iframeDoc && iframeDoc.fonts.ready) {
-    iframeDoc.fonts.ready
-      .then(() => {
-        setTimeout(triggerPrint, 250);
+  const waitForImages = async (docRef: Document) => {
+    const imgs = Array.from(docRef.querySelectorAll('img'));
+    await Promise.all(
+      imgs.map((img) => {
+        if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          setTimeout(resolve, 1500);
+        });
       })
-      .catch(() => {
-        setTimeout(triggerPrint, 500);
-      });
+    );
+  };
+
+  if (iframeDoc) {
+    const fontsPromise =
+      'fonts' in iframeDoc && iframeDoc.fonts.ready
+        ? iframeDoc.fonts.ready.catch(() => {})
+        : Promise.resolve();
+    Promise.all([fontsPromise, waitForImages(iframeDoc)]).then(() => {
+      setTimeout(triggerPrint, 200);
+    });
   } else {
     setTimeout(triggerPrint, 500);
   }

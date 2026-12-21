@@ -38,8 +38,9 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
 }) => {
   const { language } = useLanguage();
   const isHindi = language === 'hi';
+  const isOfficer = currentUser?.role === 'officer';
 
-  const [activeTab, setActiveTab] = useState<'update' | 'history'>('update');
+  const [activeTab, setActiveTab] = useState<'update' | 'history'>(isOfficer ? 'history' : 'update');
   const [balanceRecord, setBalanceRecord] = useState<BankBalanceRecord>(getLocalBankBalance());
   const [historyList, setHistoryList] = useState<BankBalanceHistoryItem[]>([]);
 
@@ -215,18 +216,20 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
 
         {/* Tabs: Update vs History */}
         <div className="flex border-b border-slate-200 bg-slate-50 px-5 pt-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('update')}
-            className={`pb-2 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 ${
-              activeTab === 'update'
-                ? 'border-emerald-600 text-emerald-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            {isHindi ? 'बैलेंस अपडेट करें' : 'Update Balance'}
-          </button>
+          {!isOfficer && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('update')}
+              className={`pb-2 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 ${
+                activeTab === 'update'
+                  ? 'border-emerald-600 text-emerald-700'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              {isHindi ? 'बैलेंस अपडेट करें' : 'Update Balance'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('history')}
@@ -248,7 +251,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
 
         {/* Content Body */}
         <div className="p-4 sm:p-5 overflow-y-auto flex-1">
-          {activeTab === 'update' ? (
+          {activeTab === 'update' && !isOfficer ? (
             <form onSubmit={handleSave} className="space-y-4">
               {/* Amount Input */}
               <div>

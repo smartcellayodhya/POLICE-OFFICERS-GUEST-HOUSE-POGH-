@@ -19,19 +19,34 @@ export function getActivityLogs(): ActivityLog[] {
   }
 }
 
+function resolveActiveSessionUser(): string {
+  if (typeof window === 'undefined') return 'Admin';
+  try {
+    const raw = localStorage.getItem('pogh_session_v2');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed?.user?.displayName || parsed?.user?.username || 'Admin';
+    }
+  } catch {
+    // ignore storage parse failure
+  }
+  return 'Admin';
+}
+
 export function logActivity(
   action: ActivityLog['action'],
   title: string,
   details: string,
-  user: string = 'Admin'
+  user?: string
 ) {
   if (typeof window === 'undefined') return;
   try {
     const current = getActivityLogs();
+    const resolvedUser = user && user.trim() ? user : resolveActiveSessionUser();
     const newEntry: ActivityLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toISOString(),
-      user,
+      user: resolvedUser,
       action,
       title,
       details,

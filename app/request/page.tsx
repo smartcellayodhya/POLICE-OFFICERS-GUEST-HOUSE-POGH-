@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { BookingRequest } from '@/lib/types';
 import { REFERENCES } from '@/lib/constants';
@@ -27,6 +27,23 @@ import {
 export default function BookingRequestPublicPage() {
   const [lang, setLang] = useState<'en' | 'hi'>('en');
   const isEn = lang === 'en';
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('pogh_user_selected_lang');
+      if (saved === 'hi' || saved === 'en') {
+        setLang(saved);
+      }
+    }
+  }, []);
+
+  const togglePublicLang = () => {
+    const nextLang = lang === 'en' ? 'hi' : 'en';
+    setLang(nextLang);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('pogh_user_selected_lang', nextLang);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<'request' | 'track'>('request');
 
@@ -197,13 +214,13 @@ export default function BookingRequestPublicPage() {
       <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-2xs">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-white p-1 shadow-sm border border-slate-200 flex-shrink-0 flex items-center justify-center">
+            <div className="w-11 h-11 rounded-full bg-white p-2 shadow-sm border border-slate-200 flex-shrink-0 flex items-center justify-center overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/up_police_logo.png" alt="UP Police" className="w-full h-full object-contain" />
             </div>
             <div>
               <h1 className="text-sm font-bold text-slate-900 tracking-tight leading-tight">
-                {isEn ? 'Police Officers Guest House (POGH)' : 'पुलिस ऑफिसर्स गेस्ट हाउस (POGH)'}
+                {isEn ? 'POGH AYD • Guest House' : 'POGH AYD • ऑफिसर्स गेस्ट हाउस'}
               </h1>
               <p className="text-[11px] text-slate-500 font-medium">
                 {isEn ? 'Ayodhya Police • Booking Request Portal' : 'अयोध्या पुलिस • आरक्षण अनुरोध पोर्टल'}
@@ -215,7 +232,7 @@ export default function BookingRequestPublicPage() {
             {/* Language Switcher */}
             <button
               type="button"
-              onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
+              onClick={togglePublicLang}
               className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
               title={isEn ? 'Switch to Hindi (हिंदी में देखें)' : 'Switch to English'}
             >

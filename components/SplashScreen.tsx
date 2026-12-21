@@ -10,7 +10,7 @@ interface SplashScreenProps {
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   onFinish,
-  minDurationMs = 1500,
+  minDurationMs = 600,
 }) => {
   const { language } = useLanguage();
   const [fadingOut, setFadingOut] = useState(false);
@@ -42,7 +42,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
       <div className="relative z-10 flex flex-col items-center text-center px-4">
         {/* Animated Pop Logo in White Circle */}
-        <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-white p-3 shadow-2xl flex items-center justify-center border-2 border-amber-400/80 animate-logo-pop animate-pulse-glow">
+        <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-white p-4 shadow-2xl flex items-center justify-center border-2 border-amber-400/80 overflow-hidden animate-logo-pop animate-pulse-glow">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/up_police_logo.png"
@@ -52,8 +52,11 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </div>
 
         {/* Title and Branding */}
-        <div className="mt-5 space-y-1 animate-in fade-in slide-in-from-bottom-3 duration-700 delay-200 fill-mode-forwards">
-          <h1 className="text-lg sm:text-xl font-black text-white tracking-wider">
+        <div className="mt-5 space-y-1 animate-in fade-in slide-in-from-bottom-3 duration-300">
+          <span className="inline-block px-3 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-black tracking-widest uppercase">
+            POGH AYD
+          </span>
+          <h1 className="text-lg sm:text-xl font-black text-white tracking-wider pt-1">
             {language === 'hi' ? 'पुलिस ऑफिसर्स गेस्ट हाउस' : 'POLICE OFFICERS GUEST HOUSE'}
           </h1>
           <p className="text-xs sm:text-sm font-bold text-amber-400 tracking-widest">

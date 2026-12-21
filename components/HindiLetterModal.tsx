@@ -42,7 +42,6 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
   // Dynamic In-Charge / Contact Person (Editable and persists in localStorage)
   const [contactPerson, setContactPerson] = useState<string>('उ0नि0 यदुनाथ मो0न0-8317041684');
-  const [isEditingContact, setIsEditingContact] = useState(false);
   const [checkInTime, setCheckInTime] = useState('12:00 PM');
   const [checkOutTime, setCheckOutTime] = useState('12:00 PM');
 
@@ -121,19 +120,35 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
   
-  // Single room rent per day
+  // Room rent per day (handles uniform multi-room rates and mixed per-suite tariffs cleanly)
+  const allocatedRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 0);
+  const paidSuiteRates = allocatedRates.filter((a) => a > 1);
+  const isMixedRoomRates = paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1;
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
   const suitRateFound = getMaxSuiteRate(booking);
-  const bookingRent = metaRoomRate > 0
-    ? metaRoomRate
-    : (suitRateFound > 1
-      ? suitRateFound
-      : (numRooms > 1 && Number(booking.total_amount) > 0
-        ? Math.round(Number(booking.total_amount) / numRooms)
-        : Number(booking.total_amount) || 0));
+  const calculatedRent = calculateBookingRentFallback();
 
+  function calculateBookingRentFallback(): number {
+    if (isMixedRoomRates) {
+      return paidSuiteRates.reduce((acc, a) => acc + a, 0);
+    }
+    if (metaRoomRate > 0) {
+      if (numRooms > 1 && dailyRate > 0 && metaRoomRate === dailyRate && Number(booking.total_amount) === dailyRate) {
+        return Math.round(metaRoomRate / numRooms);
+      }
+      return metaRoomRate;
+    }
+    if (suitRateFound > 1) return suitRateFound;
+    if (numRooms > 1 && Number(booking.total_amount) > 0) {
+      return Math.round(Number(booking.total_amount) / numRooms);
+    }
+    return Number(booking.total_amount) || 0;
+  }
+
+  const bookingRent = calculatedRent;
   const hasRentAmount = !isNaN(bookingRent) && bookingRent > 0;
   const rentDisplay = hasRentAmount ? `₹${bookingRent.toLocaleString('en-IN')}/-` : 'As per applicable';
+  const reservationVerb = numRooms > 1 ? 'आरक्षित किए गए हैं' : 'आरक्षित किया गया है';
 
   const getMealLabel = (st?: string) => {
     if (st === 'PAID') return 'सशुल्क';
@@ -349,23 +364,23 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
               <p className="indent-8 text-justify leading-relaxed">
                 {isHourly ? (
                   <>
-                    अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में दिनांक <strong>{cinHindi} को अल्पकालिक प्रवास ({stayHours > 9 ? stayHours : `0${stayHours}`} घंटे हेतु, समय {checkInTime} से {checkOutTime} तक)</strong> आपके प्रवास हेतु <strong>{numRooms}</strong> रूम आरक्षित कर दिया गया है, जिसका विवरण निम्नवत है:-
+                    अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में दिनांक <strong>{cinHindi} को अल्पकालिक प्रवास ({stayHours > 9 ? stayHours : `0${stayHours}`} घंटे हेतु, समय {checkInTime} से {checkOutTime} तक)</strong> आपके प्रवास हेतु <strong>{numRooms}</strong> रूम {reservationVerb}, जिसका विवरण निम्नवत है:-
                   </>
                 ) : isSingleDay ? (
                   <>
-                    अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में दिनांक <strong>{cinHindi} को (01 दिवस हेतु)</strong> आपके प्रवास हेतु <strong>{numRooms}</strong> रूम आरक्षित कर दिया गया है, जिसका विवरण निम्नवत है:-
+                    अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में दिनांक <strong>{cinHindi} को (01 दिवस हेतु)</strong> आपके प्रवास हेतु <strong>{numRooms}</strong> रूम {reservationVerb}, जिसका विवरण निम्नवत है:-
                   </>
                 ) : (
                   <>
                     अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में दिनांक <strong>{cinHindi}</strong> से{' '}
-                    <strong>{coutHindi}</strong> तक (कुल <strong>{totalDays > 9 ? totalDays : `0${totalDays}`} दिवस हेतु</strong>) आपके प्रवास हेतु <strong>{numRooms}</strong> रूम आरक्षित कर दिया गया है, जिसका विवरण निम्नवत है:-
+                    <strong>{coutHindi}</strong> तक (कुल <strong>{totalDays > 9 ? totalDays : `0${totalDays}`} दिवस हेतु</strong>) आपके प्रवास हेतु <strong>{numRooms}</strong> रूम {reservationVerb}, जिसका विवरण निम्नवत है:-
                   </>
                 )}
               </p>
             </div>
 
             {/* Structured Booking Details Table */}
-            <div className="mb-4 overflow-hidden rounded-lg border border-slate-300 shadow-xs">
+            <div data-pdf-block="true" className="mb-4 overflow-hidden rounded-lg border border-slate-300 shadow-xs">
               <table className="w-full border-collapse text-xs text-slate-800 bg-white" style={{ tableLayout: 'fixed', borderSpacing: 0 }}>
                 <thead>
                   <tr
@@ -501,7 +516,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
                     >
                       {isHourly
                         ? (hourlyRate && hourlyRate > 0 ? 'किराया (प्रति कमरा / प्रति घंटा)' : 'कमरा किराया (अल्पकालिक)')
-                        : 'प्रति रूम प्रति दिन किराया'}
+                        : (isMixedRoomRates ? 'संयुक्त प्रति दिन किराया' : 'प्रति रूम प्रति दिन किराया')}
                     </td>
                     <td
                       className="w-[66%] px-3.5 text-amber-950 font-sans text-sm font-bold"
@@ -527,7 +542,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
             </p>
 
             {/* Bottom Row: Left has प्रतिलिपि, Right has आज्ञा से / वरिष्ठ पुलिस अधीक्षक */}
-            <div className="flex items-start justify-between gap-6 pt-1">
+            <div data-pdf-block="true" className="flex items-start justify-between gap-6 pt-1">
               {/* Left Side: प्रतिलिपि */}
               <div className="flex-1 text-xs text-slate-800 space-y-1">
                 <div className="font-bold text-slate-900">प्रतिलिपि:</div>

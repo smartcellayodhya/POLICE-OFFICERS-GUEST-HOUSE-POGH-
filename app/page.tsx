@@ -54,6 +54,8 @@ import { MonthlyCollectionPage } from '@/components/MonthlyCollectionPage';
 import { BookingRequestsView } from '@/components/BookingRequestsView';
 import { LanguageProvider, useLanguage } from '@/lib/languageContext';
 import { logActivity } from '@/lib/auditLog';
+import { SplashScreen } from '@/components/SplashScreen';
+import { MobileBottomNav } from '@/components/MobileBottomNav';
 
 function playNotificationChime() {
   if (typeof window === 'undefined') return;
@@ -94,6 +96,7 @@ function HomePageContent() {
   // Authentication State
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [logoutReason, setLogoutReason] = useState<'manual' | 'inactivity' | null>(null);
 
   // Navigation Tab State
@@ -168,7 +171,8 @@ function HomePageContent() {
     }
     setAuthChecked(true);
 
-    if (typeof window !== 'undefined') {
+    const syncTabFromLocation = () => {
+      if (typeof window === 'undefined') return;
       const path = window.location.pathname.replace(/^\//, '').toLowerCase();
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get('tab');
@@ -181,10 +185,14 @@ function HomePageContent() {
         setActiveTab('matrix');
       } else if (path === 'bookings' || tabParam === 'bookings') {
         setActiveTab('bookings');
-      } else if (path === 'dashboard' || tabParam === 'dashboard') {
+      } else if (path === 'dashboard' || tabParam === 'dashboard' || path === '') {
         setActiveTab('dashboard');
       }
-    }
+    };
+
+    syncTabFromLocation();
+    window.addEventListener('popstate', syncTabFromLocation);
+    return () => window.removeEventListener('popstate', syncTabFromLocation);
   }, []);
 
 
@@ -271,7 +279,9 @@ function HomePageContent() {
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
       const url = tab === 'dashboard' ? '/' : `/${tab}`;
-      window.history.pushState({}, '', url);
+      if (window.location.pathname !== url) {
+        window.history.pushState({}, '', url);
+      }
     }
   };
 
@@ -701,10 +711,10 @@ function HomePageContent() {
   const relatedBookings = selectedLetterBooking
     ? (bookings.some((b) => {
         const bRef = b.group_id || extractGroupIdFromNotes(b.notes);
+        if (refCode) return bRef === refCode;
         return (
-          (refCode && bRef && refCode === bRef) ||
-          ((b.guest_name || '').toLowerCase() === (selectedLetterBooking.guest_name || '').toLowerCase() &&
-            b.mobile_number === selectedLetterBooking.mobile_number)
+          (b.guest_name || '').toLowerCase() === (selectedLetterBooking.guest_name || '').toLowerCase() &&
+          b.mobile_number === selectedLetterBooking.mobile_number
         );
       })
         ? bookings
@@ -712,7 +722,7 @@ function HomePageContent() {
       ).filter((b) => {
         if (b.status === 'CANCELLED') return false;
         const bRef = b.group_id || extractGroupIdFromNotes(b.notes);
-        if (refCode && bRef && refCode === bRef) return true;
+        if (refCode) return bRef === refCode;
         return (
           (b.guest_name || '').toLowerCase() === (selectedLetterBooking.guest_name || '').toLowerCase() &&
           b.mobile_number === selectedLetterBooking.mobile_number
@@ -728,10 +738,8 @@ function HomePageContent() {
     const targetMobile = selectedEditBooking.mobile_number;
     return bookings.filter((b) => {
       const bRef = b.group_id || extractGroupIdFromNotes(b.notes);
-      return (
-        (targetRef && bRef === targetRef) ||
-        ((b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile)
-      );
+      if (targetRef) return bRef === targetRef;
+      return (b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile;
     });
   }, [isEditModalOpen, selectedEditBooking, bookings]);
 
@@ -743,10 +751,8 @@ function HomePageContent() {
     return bookings.filter((b) => {
       if (b.status === 'CANCELLED') return false;
       const bRef = b.group_id || extractGroupIdFromNotes(b.notes);
-      return (
-        (targetRef && bRef === targetRef) ||
-        ((b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile)
-      );
+      if (targetRef) return bRef === targetRef;
+      return (b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile;
     });
   }, [isCollectionModalOpen, selectedCollectionBooking, bookings]);
 
@@ -758,10 +764,8 @@ function HomePageContent() {
     return bookings.filter((b) => {
       if (b.status === 'CANCELLED') return false;
       const bRef = b.group_id || extractGroupIdFromNotes(b.notes);
-      return (
-        (targetRef && bRef === targetRef) ||
-        ((b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile)
-      );
+      if (targetRef) return bRef === targetRef;
+      return (b.guest_name || '').toLowerCase() === targetName && b.mobile_number === targetMobile;
     });
   }, [isReceiptModalOpen, selectedReceiptBooking, bookings]);
 
@@ -774,23 +778,27 @@ function HomePageContent() {
   }, [bookingRequests]);
 
   if (!authChecked) {
-    return null;
+    return <SplashScreen minDurationMs={450} />;
   }
 
   if (!currentUser) {
     return (
-      <LoginPage
-        logoutReason={logoutReason}
-        onLoginSuccess={(user) => {
-          setLogoutReason(null);
-          setCurrentUser(user);
-        }}
-      />
+      <>
+        {showSplash && <SplashScreen minDurationMs={550} onFinish={() => setShowSplash(false)} />}
+        <LoginPage
+          logoutReason={logoutReason}
+          onLoginSuccess={(user) => {
+            setLogoutReason(null);
+            setCurrentUser(user);
+          }}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {showSplash && <SplashScreen minDurationMs={550} onFinish={() => setShowSplash(false)} />}
       <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans overflow-x-hidden max-w-full">
         
         {/* 1. Side Navigation Menu */}
@@ -827,7 +835,17 @@ function HomePageContent() {
 
 
         {/* Dynamic Main Body Content */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 min-w-0">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-6 min-w-0">
+          {loading && bookings.length === 0 && (
+            <div className="mb-4 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-150">
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+              <span>
+                {language === 'hi'
+                  ? 'क्लाउड सर्वर से लाइव बुकिंग विवरण सिंक किया जा रहा है...'
+                  : 'Syncing live bookings from cloud server...'}
+              </span>
+            </div>
+          )}
           
           {/* Tab 1: Executive Dashboard (Stats + Room Matrix + Today's Active Guests Widget) */}
           {activeTab === 'dashboard' && (
@@ -966,7 +984,7 @@ function HomePageContent() {
 
 
         {/* Clean Official Footer */}
-        <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-5">
+        <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-5 mb-16 lg:mb-0">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-center sm:text-left">
               <p className="font-bold text-slate-200">
@@ -1001,7 +1019,7 @@ function HomePageContent() {
           isOpen={isBookingModalOpen}
           onClose={() => {
             setIsBookingModalOpen(false);
-            setInitialBookingDate(null);
+            setInitialBookingDate(undefined);
             setInitialBookingSuit(undefined);
           }}
           onSave={handleSaveBookings}
@@ -1060,6 +1078,13 @@ function HomePageContent() {
         <AuditLogModal
           isOpen={isAuditModalOpen}
           onClose={() => setIsAuditModalOpen(false)}
+        />
+
+        {/* Mobile App Bottom Navigation Bar */}
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          pendingRequestsCount={pendingRequestsCount}
         />
       </div>
     </>

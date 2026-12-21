@@ -541,8 +541,18 @@ export function calculateBookingRent(b: Booking): number {
   const roomsCount =
     SUITS.reduce((acc, s) => acc + (getBookingSuiteAmount(b, s.id) > 0 ? 1 : 0), 0) || 1;
 
+  const rawTotal = Number(b.total_amount) || 0;
+  const suitSum = SUITS.reduce((acc, s) => {
+    const amt = getBookingSuiteAmount(b, s.id);
+    return acc + (amt > 1 ? amt : 0);
+  }, 0);
+
   const metaRate = extractRatePerRoomFromNotes(b.notes);
   if (metaRate > 0) {
+    // Guard against legacy approved multi-suite requests where total daily rent was saved as rate_per_room
+    if (roomsCount > 1 && suitSum > 0 && metaRate === suitSum && rawTotal === suitSum) {
+      return suitSum;
+    }
     return metaRate * roomsCount;
   }
 
@@ -553,12 +563,6 @@ export function calculateBookingRent(b: Booking): number {
       return hourlyRate * stayHours * roomsCount;
     }
   }
-
-  const rawTotal = Number(b.total_amount) || 0;
-  const suitSum = SUITS.reduce((acc, s) => {
-    const amt = getBookingSuiteAmount(b, s.id);
-    return acc + (amt > 1 ? amt : 0);
-  }, 0);
 
   if (suitSum > 0) {
     return Math.max(rawTotal, suitSum);
@@ -1014,31 +1018,30 @@ export function updateNotesWithDatesAndTimes(
   }
 ): string {
   const meta = parseBookingMeta(notes);
-  const cleanNotes = (notes || '').replace(/\[META:.*?\]/g, '').trim();
-  const updatedMeta: Record<string, any> = {
-    ...meta,
-    group_id: meta.groupId,
-    dispatch_no: meta.dispatchNo,
-    rate_per_room: meta.ratePerRoom,
-    food_amount: meta.foodAmount,
-    expenditure: meta.expenditure,
-    payment_mode: meta.paymentMode,
-    bank_amount: meta.bankAmount,
-    cash_amount: meta.cashAmount,
-    collected_by: meta.collectedBy,
-    collection_note: meta.collectionNote,
-    booking_type: meta.bookingType,
-    stay_hours: meta.stayHours,
-    hourly_rate: meta.hourlyRate,
-    ...(meta.suit5 && meta.suit5 > 0 ? { suit_5: meta.suit5 } : {}),
-  };
-  if (updates.checkInDate !== undefined) updatedMeta.check_in_date = updates.checkInDate;
-  if (updates.checkOutDate !== undefined) updatedMeta.check_out_date = updates.checkOutDate;
-  if (updates.checkInTime !== undefined) updatedMeta.check_in_time = updates.checkInTime;
-  if (updates.checkOutTime !== undefined) updatedMeta.check_out_time = updates.checkOutTime;
-
-  const metaTag = `[META:${JSON.stringify(updatedMeta)}]`;
-  return cleanNotes ? `${cleanNotes} ${metaTag}` : metaTag;
+  return encodeNotesWithMeta(
+    notes,
+    meta.groupId || '',
+    meta.dispatchNo || '',
+    updates.checkInDate !== undefined ? updates.checkInDate : meta.checkInDate,
+    updates.checkOutDate !== undefined ? updates.checkOutDate : meta.checkOutDate,
+    meta.ratePerRoom,
+    meta.foodAmount,
+    meta.paymentMode,
+    meta.collectedBy,
+    meta.collectionNote,
+    meta.expenditure,
+    meta.bookingType,
+    meta.stayHours,
+    meta.hourlyRate,
+    updates.checkInTime !== undefined ? updates.checkInTime : meta.checkInTime,
+    updates.checkOutTime !== undefined ? updates.checkOutTime : meta.checkOutTime,
+    meta.bankAmount,
+    meta.cashAmount,
+    meta.rentPaymentMode,
+    meta.foodPaymentMode,
+    meta.expPaymentMode,
+    meta.suit5
+  );
 }
 
 

@@ -291,8 +291,8 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
     }
 
     // 3. Suit filter (if specific suit selected)
-    if (selectedSuitFilter !== 'all') {
-      // Keep dates where that suit has status or user searched
+    if (selectedSuitFilter !== 'all' && activeFilter === 'booked_only' && !deferredSearch.trim()) {
+      result = result.filter((d) => Boolean(getBookingForSuitOnDate(selectedSuitFilter, d)));
     }
 
     // 4. Sort order
@@ -456,6 +456,21 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
               )}
             </div>
 
+            {/* Suite Filter Select */}
+            <select
+              value={selectedSuitFilter}
+              onChange={(e) => setSelectedSuitFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-amber-400 cursor-pointer"
+              aria-label="Filter by Suite"
+            >
+              <option value="all">{language === 'hi' ? 'सभी कमरें (5)' : 'All Suites (5)'}</option>
+              {SUITS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+
             {/* Jump to Specific Date Picker */}
             <div className="relative">
               <button
@@ -509,10 +524,11 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                     ? 'चयनित फ़िल्टर के लिए कोई तारीख उपलब्ध नहीं है।'
                     : 'No dates available for the selected filter.')}
             </p>
-            {(searchQuery || activeFilter !== 'upcoming') && (
+            {(searchQuery || activeFilter !== 'upcoming' || selectedSuitFilter !== 'all') && (
               <button
                 onClick={() => {
                   setSearchQuery('');
+                  setSelectedSuitFilter('all');
                   setActiveFilter('upcoming');
                   setSortAscending(true);
                 }}
@@ -638,7 +654,20 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
 
                 {/* Suits Grid for this Date (Grouped with comma to eliminate duplicacy) */}
                 <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-                  {getDateOccupancyGroups(dateStr, bookings).map((group) => {
+                  {getDateOccupancyGroups(dateStr, bookings)
+                    .filter((group) => selectedSuitFilter === 'all' || group.suitIds.includes(selectedSuitFilter))
+                    .map((group) => {
+                      if (selectedSuitFilter !== 'all' && group.isAvailable && group.suitIds.length > 1) {
+                        const targetSuit = SUITS.find((s) => s.id === selectedSuitFilter);
+                        return {
+                          ...group,
+                          suitIds: [selectedSuitFilter],
+                          suitNames: targetSuit?.name || selectedSuitFilter,
+                        };
+                      }
+                      return group;
+                    })
+                    .map((group) => {
                     // CASE 1: AVAILABLE (खाली)
                     if (group.isAvailable) {
                       const allSuitesEmpty = group.suitIds.length === SUITS.length;

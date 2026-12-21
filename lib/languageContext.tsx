@@ -170,7 +170,10 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const explicitSaved = localStorage.getItem('pogh_user_selected_lang') as Language;
+      const explicitSaved = (
+        localStorage.getItem('pogh_user_selected_lang') ||
+        localStorage.getItem('pogh_language')
+      ) as Language;
       if (explicitSaved === 'hi' || explicitSaved === 'en') {
         setLanguageState(explicitSaved);
       } else {
@@ -182,8 +185,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('pogh_language', lang);
       localStorage.setItem('pogh_user_selected_lang', lang);
+      localStorage.removeItem('pogh_language');
     }
   };
 

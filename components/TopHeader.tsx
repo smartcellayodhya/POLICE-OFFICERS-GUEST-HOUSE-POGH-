@@ -42,6 +42,7 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
 }) => {
   const { language, t } = useLanguage();
   const isAdmin = currentUser.role === 'admin';
+  const isOfficer = currentUser.role === 'officer';
   const todayFormatted = language === 'hi' ? formatToHindiDate(new Date()) : formatToDisplayDate(new Date());
 
   const [bankBalance, setBankBalance] = useState<BankBalanceRecord>(DEFAULT_BANK_BALANCE);
@@ -136,6 +137,15 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
               <Menu className="w-5 h-5" />
             </button>
 
+            <div className="min-w-0 sm:hidden">
+              <div className="text-xs font-black text-slate-900 tracking-tight leading-tight">
+                POGH AYD
+              </div>
+              <div className="text-[10px] text-slate-500 font-semibold leading-tight truncate max-w-[125px]">
+                {getTitle()}
+              </div>
+            </div>
+
             <div className="min-w-0 hidden sm:block">
               <h1 className="text-sm sm:text-base md:text-lg font-bold text-slate-900 leading-tight truncate">
                 {getTitle()}
@@ -183,7 +193,9 @@ const TopHeaderComponent: React.FC<TopHeaderProps> = ({
                 </div>
                 <div className="text-xs sm:text-[13px] font-extrabold text-slate-900 leading-tight tabular-nums flex items-center gap-1">
                   <span>₹{bankBalance.current_balance.toLocaleString('en-IN')}</span>
-                  <Pencil className="w-2.5 h-2.5 text-emerald-600 opacity-60 group-hover:opacity-100 transition hidden sm:inline" />
+                  {!isOfficer && (
+                    <Pencil className="w-2.5 h-2.5 text-emerald-600 opacity-60 group-hover:opacity-100 transition hidden sm:inline" />
+                  )}
                 </div>
               </div>
             </button>

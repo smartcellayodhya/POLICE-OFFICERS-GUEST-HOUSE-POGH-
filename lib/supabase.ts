@@ -60,16 +60,21 @@ export function getSupabaseClient(): SupabaseClient | null {
 
 // ── Local Storage Fallback Engine (when Supabase credentials are not yet supplied) ──
 export function getLocalBookings(): Booking[] {
-  if (typeof window === 'undefined') return INITIAL_DEMO_BOOKINGS;
+  if (typeof window === 'undefined') {
+    return isSupabaseConfigured() ? [] : INITIAL_DEMO_BOOKINGS;
+  }
   const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
   if (!stored) {
+    if (isSupabaseConfigured()) {
+      return [];
+    }
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(INITIAL_DEMO_BOOKINGS));
     return INITIAL_DEMO_BOOKINGS;
   }
   try {
     return JSON.parse(stored);
   } catch {
-    return INITIAL_DEMO_BOOKINGS;
+    return isSupabaseConfigured() ? [] : INITIAL_DEMO_BOOKINGS;
   }
 }
 
