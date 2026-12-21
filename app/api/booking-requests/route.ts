@@ -335,7 +335,8 @@ export async function PUT(req: NextRequest) {
       const suit2Amt = assignedSuits.includes('suit_2') ? Number(suitRates['suit_2'] ?? 800) : 0;
       const suit3Amt = assignedSuits.includes('suit_3') ? Number(suitRates['suit_3'] ?? 800) : 0;
       const suit4Amt = assignedSuits.includes('suit_4') ? Number(suitRates['suit_4'] ?? 1200) : 0;
-      const perDayTotal = suit1Amt + suit2Amt + suit3Amt + suit4Amt;
+      const suit5Amt = assignedSuits.includes('suit_5') ? Number(suitRates['suit_5'] ?? 800) : 0;
+      const perDayTotal = suit1Amt + suit2Amt + suit3Amt + suit4Amt + suit5Amt;
 
       const encodedNotes = encodeNotesWithMeta(
         `${notes ? notes + ' | ' : ''}Approved from Request: ${request.request_number}${request.designation ? ` (${request.designation})` : ''}`,
@@ -353,7 +354,13 @@ export async function PUT(req: NextRequest) {
         undefined,
         undefined,
         request.check_in_time || '12:00 PM',
-        request.check_out_time || '12:00 PM'
+        request.check_out_time || '12:00 PM',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        suit5Amt
       );
 
       const bookingRecords: Partial<Booking>[] = stayDates.map((dStr) => ({
@@ -367,6 +374,7 @@ export async function PUT(req: NextRequest) {
         suit_2: suit2Amt,
         suit_3: suit3Amt,
         suit_4: suit4Amt,
+        suit_5: suit5Amt,
         total_amount: perDayTotal,
         meal_type_status: mealStatus,
         status: 'CONFIRMED',
@@ -377,10 +385,20 @@ export async function PUT(req: NextRequest) {
       }));
 
       // Insert into pogh_bookings using server service client
-      const { data: insertedBookings, error: bookingInsertErr } = await client
+      let { data: insertedBookings, error: bookingInsertErr } = await client
         .from('pogh_bookings')
         .insert(bookingRecords)
         .select();
+
+      if (bookingInsertErr && bookingInsertErr.message?.includes('suit_5')) {
+        const recordsWithoutSuit5 = bookingRecords.map(({ suit_5: _s5, ...rest }) => rest);
+        const retryRes = await client
+          .from('pogh_bookings')
+          .insert(recordsWithoutSuit5)
+          .select();
+        insertedBookings = retryRes.data;
+        bookingInsertErr = retryRes.error;
+      }
 
       if (bookingInsertErr) {
         console.error('Failed to create booking records on approval:', bookingInsertErr);

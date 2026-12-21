@@ -161,7 +161,7 @@ function normalizeToStayExportItems(input: any[]): StayExportItem[] {
       guestName: primary.guest_name,
       mobileNumber: primary.mobile_number,
       reference: primary.reference || '-',
-      suits: suits.length > 0 ? suits : ['Suit 1'],
+      suits: suits.length > 0 ? suits : ['Suite 1'],
       roomsCount,
       perRoomRent: roomsCount > 0 && stayNights > 0 ? Math.round(totalRent / (roomsCount * stayNights)) : totalRent,
       totalRent,
@@ -240,7 +240,7 @@ export async function exportBookingsToExcel(
         'अधिकारी / अतिथि का नाम': item.guestName,
         'पदनाम / संदर्भ': item.reference || '-',
         'मोबाइल नंबर': item.mobileNumber,
-        'आवंटित सूट': item.suits.join(', ') || 'Suit 1',
+        'आवंटित सूट': item.suits.join(', ') || 'Suite 1',
         'कक्ष संख्या': item.roomsCount,
         'कमरा किराया (₹)': item.totalRent > 0 ? item.totalRent : 0,
         'भोजन संग्रह (₹)': item.foodAmount > 0 ? item.foodAmount : 0,
@@ -266,7 +266,7 @@ export async function exportBookingsToExcel(
       'Officer / Guest Name': item.guestName,
       'Reference / Designation': item.reference || '-',
       'Mobile Number': item.mobileNumber,
-      'Allocated Suits': item.suits.join(', ') || 'Suit 1',
+      'Allocated Suites': item.suits.join(', ') || 'Suite 1',
       'Rooms Count': item.roomsCount,
       'Room Rent (₹)': item.totalRent > 0 ? item.totalRent : 0,
       'Food Bill (₹)': item.foodAmount > 0 ? item.foodAmount : 0,
@@ -315,7 +315,7 @@ export async function exportBookingsToExcel(
       'Officer / Guest Name': 'Grand Total Summary',
       'Reference / Designation': '-',
       'Mobile Number': '-',
-      'Allocated Suits': '-',
+      'Allocated Suites': '-',
       'Rooms Count': grandTotalRooms,
       'Room Rent (₹)': grandTotalRent,
       'Food Bill (₹)': grandTotalFood,
@@ -346,7 +346,7 @@ export async function exportBookingsToExcel(
     { wch: 26 }, // Officer / Guest Name
     { wch: 20 }, // Reference / Designation
     { wch: 14 }, // Mobile
-    { wch: 16 }, // Allocated Suits
+    { wch: 16 }, // Allocated Suites
     { wch: 12 }, // Rooms Count
     { wch: 16 }, // Room Rent
     { wch: 16 }, // Food Bill

@@ -19,6 +19,8 @@ import {
   extractHourlyRateFromNotes,
   parseBookingMeta,
   isBankPaymentMode,
+  getAllocatedSuiteNames,
+  getMaxSuiteRate,
 } from '@/lib/bookingUtils';
 import { calculateStayNights, formatToDisplayDate, formatToHindiDate } from '@/lib/dateUtils';
 import {
@@ -88,12 +90,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
       const stayHours = booking.stay_hours || extractStayHoursFromNotes(booking.notes) || 1;
       const hourlyRate = booking.hourly_rate || extractHourlyRateFromNotes(booking.notes) || 0;
       const metaRate = extractRatePerRoomFromNotes(booking.notes);
-      const suitRate = Math.max(
-        Number(booking.suit_1) || 0,
-        Number(booking.suit_2) || 0,
-        Number(booking.suit_3) || 0,
-        Number(booking.suit_4) || 0
-      );
+      const suitRate = getMaxSuiteRate(booking);
       let defaultRate = metaRate > 0 ? metaRate : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
       if (isHourly && defaultRate === 0 && hourlyRate > 0) {
         defaultRate = hourlyRate * stayHours;
@@ -156,14 +153,10 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
   const checkOutDate = notesCout || sortedDates[sortedDates.length - 1] || booking.booking_date;
   const stayNights = Math.max(calculateStayNights(checkInDate, checkOutDate), allGuestBookings.length, 1);
 
-  // Suits count
-  const suitNames: string[] = [];
-  if (Number(booking.suit_1) > 0) suitNames.push('Suit 1');
-  if (Number(booking.suit_2) > 0) suitNames.push('Suit 2');
-  if (Number(booking.suit_3) > 0) suitNames.push('Suit 3');
-  if (Number(booking.suit_4) > 0) suitNames.push('Suit 4');
+  // Suites count
+  const suitNames = getAllocatedSuiteNames(booking);
   const numRooms = suitNames.length || 1;
-  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suit 1';
+  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
 
   const bookingRef =
     booking.group_id ||

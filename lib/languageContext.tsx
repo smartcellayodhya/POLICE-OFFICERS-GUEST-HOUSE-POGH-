@@ -143,7 +143,7 @@ export const translations = {
     reference: 'Reference',
     checkIn: 'Check-in Date',
     checkOut: 'Check-out Date',
-    rooms: 'Suits',
+    rooms: 'Suites',
     roomRent: 'Room Rent per Day (₹)',
     mealStatus: 'Meal Status',
     notes: 'Remarks / Notes',

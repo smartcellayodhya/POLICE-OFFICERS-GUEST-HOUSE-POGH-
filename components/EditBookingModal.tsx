@@ -22,6 +22,9 @@ import {
   parseBookingMeta,
   getCurrentFormattedTime,
   splitGuestNameHonorific,
+  isSuitAllocatedInBooking,
+  getMaxSuiteRate,
+  mergeSuiteMetaInNotes,
 } from '@/lib/bookingUtils';
 import { formatToDisplayDate, calculateStayNights, getStayDates, formatToISODate } from '@/lib/dateUtils';
 import {
@@ -81,6 +84,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     suit_2: false,
     suit_3: false,
     suit_4: false,
+    suit_5: false,
   });
   const [manualAmount, setManualAmount] = useState<string>('');
   const [mealStatus, setMealStatus] = useState<string>('PAID');
@@ -145,14 +149,15 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       setCheckOutDate(noteCout || booking.booking_date);
 
       setSelectedSuits({
-        suit_1: Number(booking.suit_1) > 0,
-        suit_2: Number(booking.suit_2) > 0,
-        suit_3: Number(booking.suit_3) > 0,
-        suit_4: Number(booking.suit_4) > 0,
+        suit_1: isSuitAllocatedInBooking(booking, 'suit_1'),
+        suit_2: isSuitAllocatedInBooking(booking, 'suit_2'),
+        suit_3: isSuitAllocatedInBooking(booking, 'suit_3'),
+        suit_4: isSuitAllocatedInBooking(booking, 'suit_4'),
+        suit_5: isSuitAllocatedInBooking(booking, 'suit_5'),
       });
 
       const noteRate = extractRatePerRoomFromNotes(booking.notes);
-      const suitRate = Math.max(Number(booking.suit_1) || 0, Number(booking.suit_2) || 0, Number(booking.suit_3) || 0, Number(booking.suit_4) || 0);
+      const suitRate = getMaxSuiteRate(booking);
       const activeRate = noteRate > 0 ? noteRate : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
       setManualAmount(activeRate > 0 ? String(activeRate) : '');
 
@@ -293,7 +298,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     }
     const hasAnySuit = Object.values(selectedSuits).some(Boolean);
     if (!hasAnySuit) {
-      alert(language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें।' : 'Please select at least one suit.');
+      alert(language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें।' : 'Please select at least one suite.');
       return;
     }
 
@@ -356,6 +361,8 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       const safeCollectedBy = existingMeta.collectedBy || booking.collected_by;
       const safeCollectionNote = existingMeta.collectionNote;
 
+      const suit5Rent = selectedSuits.suit_5 ? (perRoomRent > 0 ? perRoomRent : 1) : 0;
+
       // Re-encode metadata safely so group_id, dispatch_no, checkInDate, checkOutDate, ratePerRoom & collections are NEVER lost
       const finalNotes = (bookingRef || dispatchNo)
         ? encodeNotesWithMeta(
@@ -379,9 +386,10 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
             existingMeta.cashAmount,
             existingMeta.rentPaymentMode,
             existingMeta.foodPaymentMode,
-            existingMeta.expPaymentMode
+            existingMeta.expPaymentMode,
+            suit5Rent
           )
-        : notes.trim();
+        : mergeSuiteMetaInNotes(notes.trim(), suit5Rent);
 
       const updatedData: Partial<Booking> = {
         guest_name: finalGuestName,
@@ -396,6 +404,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         suit_2: selectedSuits.suit_2 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_3: selectedSuits.suit_3 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_4: selectedSuits.suit_4 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
+        suit_5: suit5Rent,
         total_amount: dayTotalAmount > 0 ? dayTotalAmount : perRoomRent,
         meal_type_status: mealStatus,
         status: status,
@@ -823,14 +832,14 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
             </div>
           </div>
 
-          {/* Suits Selection */}
+          {/* Suites Selection */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-xs font-semibold text-slate-700">
                 {language === 'hi' ? 'कमरा आवंटन (सूट चुनें):' : 'Select Room(s) to Allocate:'}
               </label>
               <span className="text-[11px] text-slate-500 font-medium">
-                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suits selected'}
+                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
               </span>
             </div>
 
@@ -854,7 +863,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {SUITS.map((suit) => {
                 const isSelected = !!selectedSuits[suit.id];
                 const avail = getSuitAvailability(suit.id);
@@ -1012,7 +1021,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                     {language === 'hi' ? 'प्रति कमरा दैनिक किराया (₹)' : 'Room Rent Per Day (₹)'}
                   </label>
                   <span className="text-[11px] text-slate-500 font-medium">
-                    {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suits selected'}
+                    {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
                   </span>
                 </div>
                 <div className="relative">
@@ -1144,7 +1153,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 </span>
               ) : !Object.values(selectedSuits).some(Boolean) ? (
                 <span className="text-xs font-semibold text-slate-500 truncate">
-                  {language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें' : 'Please select at least one suit'}
+                  {language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें' : 'Please select at least one suite'}
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 truncate">

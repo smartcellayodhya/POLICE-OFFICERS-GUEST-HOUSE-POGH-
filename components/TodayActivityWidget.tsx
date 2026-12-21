@@ -124,7 +124,9 @@ export const TodayActivityWidget: React.FC<TodayActivityWidgetProps> = ({
           <div className="py-8 text-center text-slate-400">
             <BedDouble className="w-10 h-10 mx-auto mb-2 opacity-30 text-emerald-600" />
             <p className="text-xs font-bold text-slate-600">
-              {language === 'hi' ? 'आज कोई कमरा आरक्षित नहीं है (सभी 4 कमरे उपलब्ध हैं)।' : 'No rooms booked today (All 4 available).'}
+              {language === 'hi'
+                ? `आज कोई कमरा आरक्षित नहीं है (सभी ${SUITS.length} कमरे उपलब्ध हैं)।`
+                : `No rooms booked today (All ${SUITS.length} available).`}
             </p>
           </div>
         ) : (
@@ -225,7 +227,7 @@ export const TodayActivityWidget: React.FC<TodayActivityWidgetProps> = ({
               {language === 'hi' ? 'कमरा उपलब्धता (आज)' : "Room Availability (Today)"}
             </h3>
             <span className="text-xs font-black text-emerald-700 font-mono bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-              {availableSuits.length}/4 {language === 'hi' ? 'खाली' : 'Free'}
+              {availableSuits.length}/{SUITS.length} {language === 'hi' ? 'खाली' : 'Free'}
             </span>
           </div>
 

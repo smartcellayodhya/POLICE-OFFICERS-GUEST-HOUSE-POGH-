@@ -15,6 +15,8 @@ import {
   calculateBookingFoodAmount,
   calculateBookingExpenditure,
   calculateBookingNetCollection,
+  getAllocatedSuiteNames,
+  getMaxSuiteRate,
 } from './bookingUtils';
 import { sanitizeExcelCell } from './excel';
 
@@ -59,11 +61,7 @@ export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhy
 
   const rows = bookings.map((b) => {
     const refNo = b.group_id || extractGroupIdFromNotes(b.notes) || `POGH-${b.id.slice(0, 4)}`;
-    const suits: string[] = [];
-    if (b.suit_1 > 0) suits.push('Suit 1');
-    if (b.suit_2 > 0) suits.push('Suit 2');
-    if (b.suit_3 > 0) suits.push('Suit 3');
-    if (b.suit_4 > 0) suits.push('Suit 4');
+    const suits = getAllocatedSuiteNames(b);
 
     const isHourly = isHourlyBooking(b);
     const stayHours = extractStayHoursFromNotes(b.notes) || (b.stay_hours ? Number(b.stay_hours) : 2);
@@ -77,7 +75,7 @@ export function exportBookingsToCSV(bookings: Booking[], filename = 'POGH_Ayodhy
     const stayNights = isHourly ? 1 : calculateStayNights(checkIn, checkOut);
 
     const metaRate = extractRatePerRoomFromNotes(b.notes);
-    const suitRate = Math.max(Number(b.suit_1) || 0, Number(b.suit_2) || 0, Number(b.suit_3) || 0, Number(b.suit_4) || 0);
+    const suitRate = getMaxSuiteRate(b);
     const perRoomRent = metaRate > 0 ? metaRate : (suitRate > 1 ? suitRate : Number(b.total_amount) || 0);
     
     // Authoritative consistent financial calculation

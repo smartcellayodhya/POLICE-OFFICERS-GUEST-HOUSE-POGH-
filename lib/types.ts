@@ -12,6 +12,7 @@ export interface Booking {
   suit_2: number;
   suit_3: number;
   suit_4: number;
+  suit_5?: number;
   total_amount: number;
   food_amount?: number;
   expenditure?: number;
@@ -59,7 +60,8 @@ export interface ReceiptDetails {
   collected_by?: string;
 }
 
-export type SuitKey = 'suit_1' | 'suit_2' | 'suit_3' | 'suit_4';
+export type SuitKey = 'suit_1' | 'suit_2' | 'suit_3' | 'suit_4' | 'suit_5';
+export type SuiteKey = SuitKey;
 
 export interface RoomOccupancy {
   date: string;
@@ -68,6 +70,7 @@ export interface RoomOccupancy {
   suit_2: Booking | null;
   suit_3: Booking | null;
   suit_4: Booking | null;
+  suit_5: Booking | null;
 }
 
 export interface LetterDetails {

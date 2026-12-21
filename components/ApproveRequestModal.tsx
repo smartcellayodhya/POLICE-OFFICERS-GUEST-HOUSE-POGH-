@@ -31,6 +31,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
     suit_2: false,
     suit_3: false,
     suit_4: false,
+    suit_5: false,
   });
 
   const [suitRates, setSuitRates] = useState<Record<string, number>>({
@@ -38,6 +39,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
     suit_2: 800,
     suit_3: 800,
     suit_4: 1200,
+    suit_5: 800,
   });
 
   const [reference, setReference] = useState('SSP SIR');
@@ -57,12 +59,14 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
         suit_2: false,
         suit_3: false,
         suit_4: false,
+        suit_5: false,
       });
       setSuitRates({
         suit_1: 800,
         suit_2: 800,
         suit_3: 800,
         suit_4: 1200,
+        suit_5: 800,
       });
       setMealStatus('PAID');
       setAdminNotes('');
@@ -123,7 +127,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
   const handleApprove = async () => {
     setErrorMsg('');
     if (assignedSuitKeys.length === 0) {
-      setErrorMsg('कृपया कम से कम एक उपलब्ध कमरा (Suit) आवंटित करें।');
+      setErrorMsg('कृपया कम से कम एक उपलब्ध कमरा (Suite) आवंटित करें।');
       return;
     }
 
@@ -260,7 +264,7 @@ export const ApproveRequestModal: React.FC<ApproveRequestModalProps> = ({
           {/* Room Allocation Matrix with Conflict Warnings */}
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-              कक्ष आवंटन एवं दैनिक दर (Select Suit & Daily Tariff)
+              कक्ष आवंटन एवं दैनिक दर (Select Suite & Daily Tariff)
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {SUITS.map((suit) => {

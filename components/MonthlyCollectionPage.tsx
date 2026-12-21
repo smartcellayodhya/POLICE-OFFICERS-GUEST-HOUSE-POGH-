@@ -79,7 +79,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     return () => window.removeEventListener(BANK_BALANCE_CHANGE_EVENT, updateBalance);
   }, []);
 
-  // Format suits array cleanly to avoid repetitive text overflowing (e.g. ['सूट 1', 'सूट 2', 'सूट 3'] -> 'सूट 1, 2, 3')
+  // Format suits array cleanly to avoid repetitive text overflowing (e.g. ['सूट 1', 'सूट 2', 'सूट 3'] -> 'सूट 1, 2, 3' or ['Suite 1', 'Suite 2'] -> 'Suite 1, 2')
   const formatSuitsDisplay = (suitsList: string[]) => {
     if (!suitsList || suitsList.length === 0) return '-';
     if (suitsList.length === 1) return suitsList[0];
@@ -87,6 +87,11 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     if (allHindi) {
       const nums = suitsList.map((s) => s.replace('सूट ', '').trim()).join(', ');
       return `सूट ${nums}`;
+    }
+    const allSuite = suitsList.every((s) => s.startsWith('Suite ') || s.startsWith('Suit '));
+    if (allSuite) {
+      const nums = suitsList.map((s) => s.replace(/Suite\s*|Suit\s*/i, '').trim()).join(', ');
+      return `Suite ${nums}`;
     }
     return suitsList.join(', ');
   };
@@ -451,7 +456,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
             'Dispatch No': dispatchNo,
             'Officer / Guest Name': formatGuestDisplayName(b.guest_name || ''),
             'Reference / Designation': b.reference || '-',
-            'Allocated Suits': suits,
+            'Allocated Suites': suits,
             'Check-in Date': cinDate,
             'Check-in Time': cinTime,
             'Check-out Date': coutDate,
@@ -492,7 +497,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
         'Dispatch No': '-',
         'Officer / Guest Name': `Total (${overallStats.totalBookingsCount} Bookings)`,
         'Reference / Designation': '-',
-        'Allocated Suits': `${overallStats.totalRoomsCount} Room Days`,
+        'Allocated Suites': `${overallStats.totalRoomsCount} Room Days`,
         'Room Rent (₹)': overallStats.grandTotalRent,
         'Food Bill (₹)': overallStats.grandTotalFood,
         'Expenditure (₹)': overallStats.grandTotalExpenditure,
@@ -1022,7 +1027,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                             {language === 'hi' ? 'अतिथि / अधिकारी' : 'Officer / Guest'}
                           </th>
                           <th className="py-3 px-2.5 whitespace-nowrap">
-                            {language === 'hi' ? 'आवंटित सूट' : 'Suits'}
+                            {language === 'hi' ? 'आवंटित सूट' : 'Suites'}
                           </th>
                           <th className="py-3 px-2.5 text-right whitespace-nowrap">
                             {language === 'hi' ? 'कमरा किराया' : 'Room Rent'}

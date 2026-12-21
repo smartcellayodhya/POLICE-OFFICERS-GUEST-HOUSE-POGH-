@@ -18,6 +18,8 @@ import {
   parseBookingMeta,
   extractStayHoursFromNotes,
   extractHourlyRateFromNotes,
+  getBookingRoomsCount,
+  isSuitAllocatedInBooking,
 } from '@/lib/bookingUtils';
 import { AuthUser, getLoggedInUser, logoutUser } from '@/lib/auth';
 import { formatToISODate } from '@/lib/dateUtils';
@@ -303,6 +305,9 @@ function HomePageContent() {
         collected_by: b.collected_by || meta.collectedBy,
         check_in_time: b.check_in_time || meta.checkInTime || '12:00 PM',
         check_out_time: b.check_out_time || meta.checkOutTime || '12:00 PM',
+        suit_5: b.suit_5 !== undefined && b.suit_5 !== null
+          ? Number(b.suit_5)
+          : (meta.suit5 || 0),
       };
     };
 
@@ -600,6 +605,11 @@ function HomePageContent() {
     const sHours = targetBooking.stay_hours || existingMeta.stayHours;
     const hRate = targetBooking.hourly_rate || existingMeta.hourlyRate;
 
+    const roomsCount = getBookingRoomsCount(targetBooking);
+    const suit5Val = isSuitAllocatedInBooking(targetBooking, 'suit_5')
+      ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1)
+      : 0;
+
     const finalNotes = encodeNotesWithMeta(
       currentNotesClean,
       targetRef,
@@ -621,14 +631,9 @@ function HomePageContent() {
       undefined,
       data.rentPaymentMode,
       data.foodPaymentMode,
-      data.expPaymentMode
+      data.expPaymentMode,
+      suit5Val
     );
-
-    const roomsCount =
-      (Number(targetBooking.suit_1) > 0 ? 1 : 0) +
-      (Number(targetBooking.suit_2) > 0 ? 1 : 0) +
-      (Number(targetBooking.suit_3) > 0 ? 1 : 0) +
-      (Number(targetBooking.suit_4) > 0 ? 1 : 0) || 1;
 
     const dayRentAmount = data.roomRentPerDay * roomsCount;
     const newStatus = data.markCheckedOut ? 'CHECKED_OUT' : targetBooking.status;
@@ -637,10 +642,11 @@ function HomePageContent() {
       total_amount: dayRentAmount > 0 ? dayRentAmount : data.roomRentPerDay,
       status: newStatus,
       notes: finalNotes,
-      suit_1: Number(targetBooking.suit_1) > 0 ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
-      suit_2: Number(targetBooking.suit_2) > 0 ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
-      suit_3: Number(targetBooking.suit_3) > 0 ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
-      suit_4: Number(targetBooking.suit_4) > 0 ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
+      suit_1: isSuitAllocatedInBooking(targetBooking, 'suit_1') ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
+      suit_2: isSuitAllocatedInBooking(targetBooking, 'suit_2') ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
+      suit_3: isSuitAllocatedInBooking(targetBooking, 'suit_3') ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
+      suit_4: isSuitAllocatedInBooking(targetBooking, 'suit_4') ? (data.roomRentPerDay > 0 ? data.roomRentPerDay : 1) : 0,
+      suit_5: suit5Val,
       booking_type: bType,
       stay_hours: sHours,
       hourly_rate: hRate,

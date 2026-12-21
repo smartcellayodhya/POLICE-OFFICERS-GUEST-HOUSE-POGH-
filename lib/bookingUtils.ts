@@ -1,4 +1,5 @@
-import { Booking } from './types';
+import { Booking, SuitKey } from './types';
+import { SUITS } from './constants';
 import { formatToISODate } from './dateUtils';
 
 /**
@@ -89,7 +90,8 @@ export function encodeNotesWithMeta(
   cashAmount?: number,
   rentPaymentMode?: string,
   foodPaymentMode?: string,
-  expPaymentMode?: string
+  expPaymentMode?: string,
+  suit5Amount?: number
 ): string {
   const cleanNotes = (notes || '').replace(/\[META:.*?\]/g, '').trim();
   const metaObj: Record<string, any> = {
@@ -114,7 +116,37 @@ export function encodeNotesWithMeta(
   if (checkOutTime) metaObj.check_out_time = checkOutTime;
   if (bankAmount !== undefined && bankAmount >= 0) metaObj.bank_amount = bankAmount;
   if (cashAmount !== undefined && cashAmount >= 0) metaObj.cash_amount = cashAmount;
+  if (suit5Amount !== undefined && suit5Amount > 0) metaObj.suit_5 = suit5Amount;
 
+  const metaTag = `[META:${JSON.stringify(metaObj)}]`;
+  return cleanNotes ? `${cleanNotes} ${metaTag}` : metaTag;
+}
+
+/**
+ * Ensures suit_5 allocation is preserved in [META:...] inside notes even when
+ * the database column suit_5 has not yet been added via migration.
+ */
+export function mergeSuiteMetaInNotes(notes: string | undefined, suit5Amount?: number): string {
+  const existing = notes || '';
+  const cleanNotes = existing.replace(/\[META:.*?\]/g, '').trim();
+  const match = existing.match(/\[META:(\{.*?\})\]/);
+  let metaObj: Record<string, any> = {};
+  if (match && match[1]) {
+    try {
+      metaObj = JSON.parse(match[1]);
+    } catch {
+      metaObj = {};
+    }
+  }
+  if (suit5Amount !== undefined && suit5Amount > 0) {
+    metaObj.suit_5 = suit5Amount;
+  } else if (suit5Amount === 0) {
+    delete metaObj.suit_5;
+    delete metaObj.suit5;
+  }
+  if (Object.keys(metaObj).length === 0) {
+    return cleanNotes;
+  }
   const metaTag = `[META:${JSON.stringify(metaObj)}]`;
   return cleanNotes ? `${cleanNotes} ${metaTag}` : metaTag;
 }
@@ -141,6 +173,7 @@ export interface BookingMeta {
   hourlyRate?: number;
   checkInTime?: string;
   checkOutTime?: string;
+  suit5?: number;
 }
 
 export function parseBookingMeta(notes?: string): BookingMeta {
@@ -170,6 +203,7 @@ export function parseBookingMeta(notes?: string): BookingMeta {
         hourlyRate: Number(parsed.hourly_rate) || 0,
         checkInTime: parsed.check_in_time || parsed.checkInTime || undefined,
         checkOutTime: parsed.check_out_time || parsed.checkOutTime || undefined,
+        suit5: parsed.suit_5 !== undefined ? Number(parsed.suit_5) : (parsed.suit5 !== undefined ? Number(parsed.suit5) : undefined),
       };
     } catch {
       // ignore
@@ -461,16 +495,51 @@ export function cleanNotesText(notes?: string): string {
 }
 
 /**
+ * Returns the allocated tariff/flag amount for a given suite key,
+ * falling back to [META:] in notes for suit_5 before DB migration.
+ */
+export function getBookingSuiteAmount(b: Booking, suitId: SuitKey): number {
+  if (!b) return 0;
+  const val = b[suitId];
+  if (val !== undefined && val !== null) {
+    return Number(val) || 0;
+  }
+  if (suitId === 'suit_5') {
+    return parseBookingMeta(b.notes).suit5 || 0;
+  }
+  return 0;
+}
+
+/**
+ * Returns the highest per-suite tariff stored across all suites on a booking.
+ */
+export function getMaxSuiteRate(b: Booking): number {
+  if (!b) return 0;
+  return Math.max(...SUITS.map((s) => getBookingSuiteAmount(b, s.id)));
+}
+
+/**
+ * Returns English suite display names (e.g. ['Suite 1', 'Suite 5']) allocated in a booking.
+ */
+export function getAllocatedSuiteNames(b: Booking): string[] {
+  if (!b) return [];
+  const names: string[] = [];
+  SUITS.forEach((s) => {
+    if (getBookingSuiteAmount(b, s.id) > 0) {
+      names.push(s.name);
+    }
+  });
+  return names;
+}
+
+/**
  * Calculates the exact rent of a booking according to POGH rules and meta rates.
  */
 export function calculateBookingRent(b: Booking): number {
   if (b.status === 'CANCELLED') return 0;
 
   const roomsCount =
-    (Number(b.suit_1) > 0 ? 1 : 0) +
-    (Number(b.suit_2) > 0 ? 1 : 0) +
-    (Number(b.suit_3) > 0 ? 1 : 0) +
-    (Number(b.suit_4) > 0 ? 1 : 0) || 1;
+    SUITS.reduce((acc, s) => acc + (getBookingSuiteAmount(b, s.id) > 0 ? 1 : 0), 0) || 1;
 
   const metaRate = extractRatePerRoomFromNotes(b.notes);
   if (metaRate > 0) {
@@ -486,11 +555,10 @@ export function calculateBookingRent(b: Booking): number {
   }
 
   const rawTotal = Number(b.total_amount) || 0;
-  const suitSum =
-    (Number(b.suit_1) > 1 ? Number(b.suit_1) : 0) +
-    (Number(b.suit_2) > 1 ? Number(b.suit_2) : 0) +
-    (Number(b.suit_3) > 1 ? Number(b.suit_3) : 0) +
-    (Number(b.suit_4) > 1 ? Number(b.suit_4) : 0);
+  const suitSum = SUITS.reduce((acc, s) => {
+    const amt = getBookingSuiteAmount(b, s.id);
+    return acc + (amt > 1 ? amt : 0);
+  }, 0);
 
   if (suitSum > 0) {
     return Math.max(rawTotal, suitSum);
@@ -506,20 +574,17 @@ export function calculateBookingRent(b: Booking): number {
 }
 
 export function getBookingRoomsCount(b: Booking): number {
-  const count =
-    (Number(b.suit_1) > 0 ? 1 : 0) +
-    (Number(b.suit_2) > 0 ? 1 : 0) +
-    (Number(b.suit_3) > 0 ? 1 : 0) +
-    (Number(b.suit_4) > 0 ? 1 : 0);
+  const count = SUITS.reduce((acc, s) => acc + (getBookingSuiteAmount(b, s.id) > 0 ? 1 : 0), 0);
   return count > 0 ? count : 1;
 }
 
 export function getBookingSuitsList(b: Booking): string[] {
   const suits: string[] = [];
-  if (Number(b.suit_1) > 0) suits.push('सूट 1');
-  if (Number(b.suit_2) > 0) suits.push('सूट 2');
-  if (Number(b.suit_3) > 0) suits.push('सूट 3');
-  if (Number(b.suit_4) > 0) suits.push('सूट 4');
+  SUITS.forEach((s, idx) => {
+    if (getBookingSuiteAmount(b, s.id) > 0) {
+      suits.push(`सूट ${idx + 1}`);
+    }
+  });
   return suits.length > 0 ? suits : ['सूट 1'];
 }
 
@@ -573,6 +638,9 @@ export function isSuitAllocatedInBooking(b: Booking, suitId: string): boolean {
     return !isNaN(num) && num > 0;
   }
   if (typeof val === 'boolean') return val;
+  if (suitId === 'suit_5') {
+    return (parseBookingMeta(b.notes).suit5 || 0) > 0;
+  }
   return false;
 }
 
@@ -962,6 +1030,7 @@ export function updateNotesWithDatesAndTimes(
     booking_type: meta.bookingType,
     stay_hours: meta.stayHours,
     hourly_rate: meta.hourlyRate,
+    ...(meta.suit5 && meta.suit5 > 0 ? { suit_5: meta.suit5 } : {}),
   };
   if (updates.checkInDate !== undefined) updatedMeta.check_in_date = updates.checkInDate;
   if (updates.checkOutDate !== undefined) updatedMeta.check_out_date = updates.checkOutDate;

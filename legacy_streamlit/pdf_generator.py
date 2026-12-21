@@ -71,7 +71,7 @@ def generate_hindi_letter_pdf(details: dict) -> bytes:
     - check_in_date: str (Format: DD-MMM-YYYY or DD/MM/YYYY)
     - check_out_date: str
     - num_rooms: int/str
-    - suit_numbers: str (e.g. "Suit 1, Suit 2")
+    - suit_numbers: str (e.g. "Suite 1, Suite 2")
     - check_in_time: str (default "12:00 PM")
     - check_out_time: str (default "12:00 PM")
     - total_days: int/str

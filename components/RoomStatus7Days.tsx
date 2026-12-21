@@ -121,7 +121,7 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
     });
   };
 
-  // Group suites for a date with comma separation (e.g. "Suit 2, Suit 3")
+  // Group suites for a date with comma separation (e.g. "Suite 2, Suite 3")
   const getDateOccupancyGroups = (dateStr: string) => {
     const dayBookings = bookings.filter((b) => {
       const st = (b.status || '').toUpperCase();
@@ -357,14 +357,14 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                 <div className="mt-1">
                   <span
                     className={`inline-block text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.2 rounded-md ${
-                      occupied === 4
+                      occupied === SUITS.length
                         ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                         : occupied > 0
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                     }`}
                   >
-                    {occupied}/4
+                    {occupied}/{SUITS.length}
                   </span>
                 </div>
               </div>
@@ -446,7 +446,7 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-xs font-bold px-2.5 py-1 rounded-xl border flex items-center gap-1.5 ${
-                      dayOccupiedCount === 4
+                      dayOccupiedCount === SUITS.length
                         ? 'bg-rose-50 text-rose-800 border-rose-200'
                         : dayOccupiedCount > 0
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
@@ -455,30 +455,30 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                   >
                     <BedDouble className="w-3.5 h-3.5" />
                     <span>
-                      {dayOccupiedCount}/4 {language === 'hi' ? 'आरक्षित' : 'Booked'}
+                      {dayOccupiedCount}/{SUITS.length} {language === 'hi' ? 'आरक्षित' : 'Booked'}
                     </span>
                     <span className="text-slate-400">•</span>
                     <span className="font-semibold">
-                      {dayOccupiedCount === 4
+                      {dayOccupiedCount === SUITS.length
                         ? language === 'hi'
                           ? 'पूर्ण आरक्षित'
                           : 'Fully Booked'
-                        : `${4 - dayOccupiedCount} ${language === 'hi' ? 'खाली' : 'Available'}`}
+                        : `${SUITS.length - dayOccupiedCount} ${language === 'hi' ? 'खाली' : 'Available'}`}
                     </span>
                   </span>
                 </div>
               </div>
 
               {/* Suite Tiles Grid for this day (Grouped with comma) */}
-              <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
                 {getDateOccupancyGroups(dateStr).map((group) => {
-                  const allFourEmpty = group.isAvailable && group.suitIds.length === 4;
+                  const allSuitesEmpty = group.isAvailable && group.suitIds.length === SUITS.length;
 
                   return (
                     <div
                       key={group.id}
                       className={`relative rounded-xl border p-3.5 flex flex-col justify-between transition min-h-[140px] ${
-                        allFourEmpty ? 'sm:col-span-2 lg:col-span-3 xl:col-span-4' : ''
+                        allSuitesEmpty ? 'sm:col-span-2 lg:col-span-3 xl:col-span-5' : ''
                       } ${
                         group.isAvailable
                           ? 'bg-emerald-50/30 border-emerald-300/80 hover:border-emerald-400 hover:bg-emerald-50/60'
@@ -496,7 +496,7 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                             </span>
                             {group.suitIds.length > 1 && (
                               <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded-md bg-slate-200 text-slate-700">
-                                {group.suitIds.length} {language === 'hi' ? 'कमरे' : (group.suitIds.length > 1 ? 'Suits' : 'Suit')}
+                                {group.suitIds.length} {language === 'hi' ? 'कमरे' : (group.suitIds.length > 1 ? 'Suites' : 'Suite')}
                               </span>
                             )}
                           </div>
@@ -526,8 +526,8 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
                             <div className="py-2 text-center text-slate-400">
                               <p className="text-xs font-medium text-emerald-700/80">
                                 {language === 'hi'
-                                  ? allFourEmpty
-                                    ? 'सभी 4 कमरे आवंटन हेतु रिक्त हैं'
+                                  ? allSuitesEmpty
+                                    ? `सभी ${SUITS.length} कमरे आवंटन हेतु रिक्त हैं`
                                     : `${group.suitNames} आवंटन हेतु रिक्त हैं`
                                   : `${group.suitNames} ready for allotment`}
                               </p>

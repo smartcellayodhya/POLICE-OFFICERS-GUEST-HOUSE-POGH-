@@ -100,7 +100,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
     return dayBookings.find((b) => isSuitAllocatedInBooking(b, suitKey) || Number(b[suitKey as keyof Booking]) > 0);
   };
 
-  // Group suites for a date with comma separation (e.g. "Suit 2, Suit 3") to eliminate duplicacy
+  // Group suites for a date with comma separation (e.g. "Suite 2, Suite 3") to eliminate duplicacy
   const getDateOccupancyGroups = (dateStr: string, _allBookings?: Booking[]) => {
     const dayBookings = bookingsByDate.get(dateStr) || [];
 
@@ -539,7 +539,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
             SUITS.forEach((s) => {
               if (getBookingForSuitOnDate(s.id, dateStr)) occupiedCount++;
             });
-            const availableCount = 4 - occupiedCount;
+            const availableCount = SUITS.length - occupiedCount;
 
             return (
               <div
@@ -615,7 +615,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-xs font-bold px-3 py-1 rounded-xl border flex items-center gap-1.5 ${
-                        occupiedCount === 4
+                        occupiedCount === SUITS.length
                           ? 'bg-rose-50 text-rose-800 border-rose-200 font-black'
                           : occupiedCount > 0
                           ? 'bg-amber-50 text-amber-900 border-amber-200'
@@ -624,11 +624,11 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                     >
                       <BedDouble className="w-3.5 h-3.5" />
                       <span>
-                        {occupiedCount}/4 {language === 'hi' ? 'आरक्षित' : 'Booked'}
+                        {occupiedCount}/{SUITS.length} {language === 'hi' ? 'आरक्षित' : 'Booked'}
                       </span>
                       <span className="text-slate-300">•</span>
                       <span className="font-extrabold">
-                        {occupiedCount === 4
+                        {occupiedCount === SUITS.length
                           ? (language === 'hi' ? 'सभी कमरे बुक' : 'All Rooms Booked')
                           : (language === 'hi' ? `${availableCount} खाली` : `${availableCount} Available`)}
                       </span>
@@ -637,11 +637,11 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                 </div>
 
                 {/* Suits Grid for this Date (Grouped with comma to eliminate duplicacy) */}
-                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
                   {getDateOccupancyGroups(dateStr, bookings).map((group) => {
                     // CASE 1: AVAILABLE (खाली)
                     if (group.isAvailable) {
-                      const allFourEmpty = group.suitIds.length === 4;
+                      const allSuitesEmpty = group.suitIds.length === SUITS.length;
                       return (
                         <div
                           key={group.id}
@@ -650,7 +650,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                               ? 'border-slate-200 bg-slate-50/60'
                               : 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-300 hover:bg-emerald-50/70'
                           } ${
-                            allFourEmpty ? 'sm:col-span-2 lg:col-span-3 xl:col-span-4' : ''
+                            allSuitesEmpty ? 'sm:col-span-2 lg:col-span-3 xl:col-span-5' : ''
                           }`}
                         >
                           <div>
@@ -674,11 +674,11 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                               <span className="text-xs font-bold">
                                 {language === 'hi'
                                   ? isPast
-                                    ? allFourEmpty
-                                      ? 'सभी 4 कमरे खाली रहे'
+                                    ? allSuitesEmpty
+                                      ? `सभी ${SUITS.length} कमरे खाली रहे`
                                       : `${group.suitNames} खाली रहे`
-                                    : allFourEmpty
-                                    ? 'सभी 4 कमरे उपलब्ध'
+                                    : allSuitesEmpty
+                                    ? `सभी ${SUITS.length} कमरे उपलब्ध`
                                     : `${group.suitNames} उपलब्ध`
                                   : isPast
                                   ? `${group.suitNames} unoccupied`
@@ -761,7 +761,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                       );
                     }
 
-                    // CASE 3: BOOKED OR IN-HOUSE (With Comma separated suits e.g. "Suit 2, Suit 3")
+                    // CASE 3: BOOKED OR IN-HOUSE (With Comma separated suites e.g. "Suite 2, Suite 3")
                     return (
                       <div
                         key={group.id}
@@ -780,7 +780,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                               </span>
                               {group.suitIds.length > 1 && (
                                 <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
-                                  {group.suitIds.length} {language === 'hi' ? 'कमरे' : (group.suitIds.length > 1 ? 'Suits' : 'Suit')}
+                                  {group.suitIds.length} {language === 'hi' ? 'कमरे' : (group.suitIds.length > 1 ? 'Suites' : 'Suite')}
                                 </span>
                               )}
                             </div>

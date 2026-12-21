@@ -2,6 +2,7 @@
 
 import React, { useMemo } from 'react';
 import { Booking } from '@/lib/types';
+import { SUITS } from '@/lib/constants';
 import { formatToISODate, formatMonthKey } from '@/lib/dateUtils';
 import {
   calculateBookingRent,
@@ -66,10 +67,9 @@ const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthl
     });
     const occupiedSuitSet = new Set<string>();
     todayBookings.forEach((b) => {
-      if (isSuitAllocatedInBooking(b, 'suit_1') || Number(b.suit_1) > 0) occupiedSuitSet.add('suit_1');
-      if (isSuitAllocatedInBooking(b, 'suit_2') || Number(b.suit_2) > 0) occupiedSuitSet.add('suit_2');
-      if (isSuitAllocatedInBooking(b, 'suit_3') || Number(b.suit_3) > 0) occupiedSuitSet.add('suit_3');
-      if (isSuitAllocatedInBooking(b, 'suit_4') || Number(b.suit_4) > 0) occupiedSuitSet.add('suit_4');
+      SUITS.forEach((s) => {
+        if (isSuitAllocatedInBooking(b, s.id)) occupiedSuitSet.add(s.id);
+      });
     });
     return occupiedSuitSet.size;
   }, [activeBookings, todayStr]);
@@ -273,18 +273,18 @@ const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthl
               </div>
             </div>
             <div className="mt-1.5 flex items-baseline gap-1.5">
-              <span className="text-xl font-black text-slate-900">{todayRoomsOccupied} / 4</span>
+              <span className="text-xl font-black text-slate-900">{todayRoomsOccupied} / {SUITS.length}</span>
               <span className={`text-[10px] font-bold ${todayRoomsOccupied > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
                 {language === 'hi'
-                  ? todayRoomsOccupied === 4
+                  ? todayRoomsOccupied === SUITS.length
                     ? 'पूर्ण'
                     : todayRoomsOccupied > 0
-                    ? `${4 - todayRoomsOccupied} रिक्त`
+                    ? `${SUITS.length - todayRoomsOccupied} रिक्त`
                     : 'सभी खाली'
-                  : todayRoomsOccupied === 4
+                  : todayRoomsOccupied === SUITS.length
                   ? 'Full'
                   : todayRoomsOccupied > 0
-                  ? `${4 - todayRoomsOccupied} Free`
+                  ? `${SUITS.length - todayRoomsOccupied} Free`
                   : 'All Free'}
               </span>
             </div>
@@ -534,18 +534,18 @@ const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthl
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums">{todayRoomsOccupied} / 4</span>
+            <span className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums">{todayRoomsOccupied} / {SUITS.length}</span>
             <span className={`text-xs font-bold ${todayRoomsOccupied > 0 ? 'text-emerald-700' : 'text-slate-500'}`}>
               {language === 'hi'
-                ? todayRoomsOccupied === 4
+                ? todayRoomsOccupied === SUITS.length
                   ? 'पूर्ण'
                   : todayRoomsOccupied > 0
-                  ? `${4 - todayRoomsOccupied} रिक्त`
+                  ? `${SUITS.length - todayRoomsOccupied} रिक्त`
                   : 'सभी खाली'
-                : todayRoomsOccupied === 4
+                : todayRoomsOccupied === SUITS.length
                 ? 'Full'
                 : todayRoomsOccupied > 0
-                ? `${4 - todayRoomsOccupied} Free`
+                ? `${SUITS.length - todayRoomsOccupied} Free`
                 : 'All Free'}
             </span>
           </div>

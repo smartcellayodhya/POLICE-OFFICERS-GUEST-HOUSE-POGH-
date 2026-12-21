@@ -134,10 +134,10 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden mb-6 font-sans">
-      
+
       {/* Top Header with Date Picker & Navigation Controls */}
       <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 text-white flex flex-col md:flex-row items-center justify-between gap-4 border-b border-amber-500/50">
-        
+
         {/* Title and Selected Date */}
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
@@ -155,14 +155,14 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
               )}
             </div>
             <p className="text-xs text-amber-300 mt-0.5">
-              {dateFormatted} • {occupiedCount}/4 {t('rooms')} {t('booked')}
+              {dateFormatted} • {occupiedCount}/{SUITS.length} {t('rooms')} {t('booked')}
             </p>
           </div>
         </div>
 
         {/* Date Selector & Navigation Controls */}
         <div className="flex items-center gap-1.5 bg-slate-800/90 p-1.5 rounded-2xl border border-slate-700">
-          
+
           {/* Previous Day Button */}
           <button
             onClick={handlePrevDay}
@@ -173,7 +173,7 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
           </button>
 
           {/* Custom Styled Date Picker with Solid Bright Golden Calendar Button */}
-          <div 
+          <div
             onClick={handleOpenCalendar}
             className="relative flex items-center bg-slate-900 rounded-xl border border-amber-500/60 hover:border-amber-400 pl-3 pr-1 py-1 gap-2 cursor-pointer shadow-sm hover:shadow transition group"
             title={language === 'hi' ? 'कैलेंडर खोलें' : 'Open Calendar'}
@@ -207,11 +207,10 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
           {/* Today Button */}
           <button
             onClick={handleToday}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-              isSelectedToday
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${isSelectedToday
                 ? 'bg-amber-400 text-slate-950 font-black shadow-sm'
                 : 'bg-slate-700/60 text-slate-200 hover:bg-slate-700 hover:text-white'
-            }`}
+              }`}
           >
             {t('today')}
           </button>
@@ -229,9 +228,9 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
 
       </div>
 
-      {/* Direct 4 Rooms Compact Status Display (with Multi-slot Hourly Support) */}
+      {/* Direct Rooms Compact Status Display (with Multi-slot Hourly Support) */}
       <div className="p-3 sm:p-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-3.5">
           {SUITS.map((suit) => {
             const suitBookings = getBookingsForSuit(suit.id);
 
@@ -312,13 +311,12 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                 <div
                   key={suit.id}
                   onClick={() => onSelectBooking(booking)}
-                  className={`p-3 sm:p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between shadow-2xs hover:shadow-xs overflow-hidden ${
-                    isHourly
+                  className={`p-3 sm:p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between shadow-2xs hover:shadow-xs overflow-hidden ${isHourly
                       ? 'bg-amber-50/80 border-amber-300 text-amber-950'
                       : isInHouse
-                      ? 'bg-emerald-50/80 border-emerald-400 text-emerald-950'
-                      : 'bg-rose-50/80 border-rose-300 text-rose-950'
-                  }`}
+                        ? 'bg-emerald-50/80 border-emerald-400 text-emerald-950'
+                        : 'bg-rose-50/80 border-rose-300 text-rose-950'
+                    }`}
                   title={language === 'hi' ? 'विवरण एवं आवंटन पत्र देखने के लिए क्लिक करें' : 'Click to view details and allotment letter'}
                 >
                   <div>
@@ -336,19 +334,18 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                     {/* Status Pill & Meal Tag */}
                     <div className="my-1.5 sm:my-2 flex items-center justify-between gap-1">
                       <span
-                        className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold shadow-2xs ${
-                          isInHouse
+                        className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold shadow-2xs ${isInHouse
                             ? 'bg-emerald-600 text-white'
                             : isHourly
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-rose-600 text-white'
-                        }`}
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-rose-600 text-white'
+                          }`}
                       >
                         {isInHouse
                           ? `● ${t('checkedIn')}`
                           : isHourly
-                          ? `⏱️ ${language === 'hi' ? 'अल्प' : 'Hourly'}`
-                          : `● ${t('confirmed')}`}
+                            ? `⏱️ ${language === 'hi' ? 'अल्प' : 'Hourly'}`
+                            : `● ${t('confirmed')}`}
                       </span>
 
                       <span className="text-[9px] sm:text-[10px] font-medium px-1.5 sm:px-2 py-0.5 rounded bg-white text-slate-600 border border-slate-200 truncate">

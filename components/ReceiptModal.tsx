@@ -18,6 +18,8 @@ import {
   extractHourlyRateFromNotes,
   isBankPaymentMode,
   formatGuestDisplayName,
+  getAllocatedSuiteNames,
+  getMaxSuiteRate,
 } from '@/lib/bookingUtils';
 import { X, Printer, Download, Receipt, CheckCircle2 } from 'lucide-react';
 import { downloadElementAsPDF, printDocumentDirectly } from '@/lib/pdfUtils';
@@ -107,17 +109,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const receiptNo = `RCP-2026-${dispatchNo}`;
 
-  // Suits booked
-  const suitNames: string[] = [];
-  if (booking.suit_1 > 0) suitNames.push('Suit 1');
-  if (booking.suit_2 > 0) suitNames.push('Suit 2');
-  if (booking.suit_3 > 0) suitNames.push('Suit 3');
-  if (booking.suit_4 > 0) suitNames.push('Suit 4');
-  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suit 1';
+  // Suites booked
+  const suitNames = getAllocatedSuiteNames(booking);
+  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
 
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
-  const suitRateFound = Math.max(Number(booking.suit_1) || 0, Number(booking.suit_2) || 0, Number(booking.suit_3) || 0, Number(booking.suit_4) || 0);
+  const suitRateFound = getMaxSuiteRate(booking);
   const singleRoomRent = metaRoomRate > 0
     ? metaRoomRate
     : (suitRateFound > 1

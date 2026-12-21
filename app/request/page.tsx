@@ -762,7 +762,7 @@ export default function BookingRequestPublicPage() {
                               🎉 <strong>Congratulations!</strong> Your booking request has been approved.
                               {req.approved_suits && req.approved_suits.length > 0 && (
                                 <span className="block mt-0.5">
-                                  Allocated Room(s): <strong>{req.approved_suits.join(', ').toUpperCase()}</strong>
+                                  Allocated Room(s): <strong>{req.approved_suits.map((s) => s.replace(/suit_/i, 'Suite ').replace(/^suit\s*/i, 'Suite ')).join(', ')}</strong>
                                 </span>
                               )}
                             </>
@@ -771,7 +771,7 @@ export default function BookingRequestPublicPage() {
                               🎉 <strong>बधाई!</strong> आपका कमरा आरक्षण स्वीकार कर लिया गया है।
                               {req.approved_suits && req.approved_suits.length > 0 && (
                                 <span className="block mt-0.5">
-                                  आवंटित कक्ष: <strong>{req.approved_suits.join(', ').toUpperCase()}</strong>
+                                  आवंटित कक्ष: <strong>{req.approved_suits.map((s) => s.replace(/suit_/i, 'Suite ').replace(/^suit\s*/i, 'Suite ')).join(', ')}</strong>
                                 </span>
                               )}
                             </>

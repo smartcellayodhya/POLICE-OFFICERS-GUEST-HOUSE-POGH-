@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
-import { extractGroupIdFromNotes } from '@/lib/bookingUtils';
+import { extractGroupIdFromNotes, getAllocatedSuiteNames } from '@/lib/bookingUtils';
 import { ApproveRequestModal } from './ApproveRequestModal';
 import { RejectRequestModal } from './RejectRequestModal';
 
@@ -116,7 +116,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
         `आपके द्वारा POGH अयोध्या में कमरा आरक्षण हेतु दिया गया अनुरोध संख्या *${req.request_number}* स्वीकृत कर लिया गया है।\n\n` +
         `📅 आगमन तिथि: ${formatToDisplayDate(req.check_in_date)} (${req.check_in_time || '12:00 PM'})\n` +
         `📅 प्रस्थान तिथि: ${formatToDisplayDate(req.check_out_date)} (${req.check_out_time || '12:00 PM'})\n` +
-        `🏛️ आवंटित कक्ष: ${req.approved_suits && req.approved_suits.length > 0 ? req.approved_suits.join(', ').toUpperCase() : 'Suit Allocated'}\n\n` +
+        `🏛️ आवंटित कक्ष: ${req.approved_suits && req.approved_suits.length > 0 ? req.approved_suits.map((s) => s.replace(/suit_/i, 'Suite ').replace(/^suit\s*/i, 'Suite ')).join(', ') : 'Suite Allocated'}\n\n` +
         `कृपया आगमन पर गेस्ट हाउस काउंटर पर संपर्क करें।\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     } else if (req.status === 'REJECTED') {
@@ -216,10 +216,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
       const notes = bList.map((b) => b.notes || '').join(' ');
       const suitSet = new Set<string>();
       bList.forEach((b) => {
-        if (b.suit_1) suitSet.add('Suit 1');
-        if (b.suit_2) suitSet.add('Suit 2');
-        if (b.suit_3) suitSet.add('Suit 3');
-        if (b.suit_4) suitSet.add('Suit 4');
+        getAllocatedSuiteNames(b).forEach((s) => suitSet.add(s));
       });
       const suits = Array.from(suitSet);
       const isOnline = bList.some((b) =>
@@ -278,7 +275,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
           <p className="text-xs text-slate-500 mt-0.5">
             {language === 'hi'
               ? 'अधिकारियों एवं आगंतुकों द्वारा सबमिट किए गए आरक्षण अनुरोधों की समीक्षा एवं आवंटन'
-              : 'Review online booking requests submitted by officers & guests and allocate suits'}
+              : 'Review online booking requests submitted by officers & guests and allocate suites'}
           </p>
         </div>
 
@@ -696,11 +693,11 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
                 {isApproved && (
                   <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between flex-wrap gap-2 mb-3">
                     <div>
-                      <span>{language === 'hi' ? 'आवंटित कमरे: ' : 'Allocated Suits: '}</span>
+                      <span>{language === 'hi' ? 'आवंटित कमरे: ' : 'Allocated Suites: '}</span>
                       <strong className="text-emerald-950 font-bold">
                         {req.approved_suits && req.approved_suits.length > 0
-                          ? req.approved_suits.map((s) => s.toUpperCase()).join(', ')
-                          : 'Suit Allocated'}
+                          ? req.approved_suits.map((s) => s.replace(/suit_/i, 'Suite ').replace(/^suit\s*/i, 'Suite ')).join(', ')
+                          : 'Suite Allocated'}
                       </strong>
                       {req.action_by && (
                         <span className="text-emerald-700 ml-2">

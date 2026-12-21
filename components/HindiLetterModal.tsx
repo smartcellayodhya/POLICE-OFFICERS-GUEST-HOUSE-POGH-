@@ -4,6 +4,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { Booking } from '@/lib/types';
 import { formatToHindiDate, formatToDisplayDate, formatToISODate } from '@/lib/dateUtils';
 import { getWhatsAppUrl } from '@/lib/whatsapp';
+import { SUITS } from '@/lib/constants';
 import {
   extractGroupIdFromNotes,
   extractDispatchNoFromNotes,
@@ -14,6 +15,9 @@ import {
   isHourlyBooking,
   extractStayHoursFromNotes,
   extractHourlyRateFromNotes,
+  getAllocatedSuiteNames,
+  getBookingSuiteAmount,
+  getMaxSuiteRate,
 } from '@/lib/bookingUtils';
 import { X, Printer, Download, Share2 } from 'lucide-react';
 import { downloadElementAsPDF, printDocumentDirectly } from '@/lib/pdfUtils';
@@ -106,32 +110,20 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
     bookingRef.replace('POGH-2026-', '') ||
     '001';
 
-  // Identify suits booked
-  const suitNames: string[] = [];
+  // Identify suites booked
+  const suitNames = getAllocatedSuiteNames(booking);
   let dailyRate = 0;
-  if (booking.suit_1 > 0) {
-    suitNames.push('Suit 1');
-    dailyRate += Number(booking.suit_1);
-  }
-  if (booking.suit_2 > 0) {
-    suitNames.push('Suit 2');
-    dailyRate += Number(booking.suit_2);
-  }
-  if (booking.suit_3 > 0) {
-    suitNames.push('Suit 3');
-    dailyRate += Number(booking.suit_3);
-  }
-  if (booking.suit_4 > 0) {
-    suitNames.push('Suit 4');
-    dailyRate += Number(booking.suit_4);
-  }
+  SUITS.forEach((s) => {
+    const amt = getBookingSuiteAmount(booking, s.id);
+    if (amt > 0) dailyRate += amt;
+  });
 
-  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suit 1';
+  const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
   
   // Single room rent per day
   const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
-  const suitRateFound = Math.max(Number(booking.suit_1) || 0, Number(booking.suit_2) || 0, Number(booking.suit_3) || 0, Number(booking.suit_4) || 0);
+  const suitRateFound = getMaxSuiteRate(booking);
   const bookingRent = metaRoomRate > 0
     ? metaRoomRate
     : (suitRateFound > 1

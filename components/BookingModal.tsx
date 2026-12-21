@@ -64,6 +64,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     suit_2: initialSuit === 'suit_2',
     suit_3: initialSuit === 'suit_3',
     suit_4: initialSuit === 'suit_4',
+    suit_5: initialSuit === 'suit_5',
   });
 
   const [checkInTime, setCheckInTime] = useState('12:00 PM');
@@ -134,6 +135,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       suit_2: initialSuit === 'suit_2' && !availInitial.isBooked,
       suit_3: initialSuit === 'suit_3' && !availInitial.isBooked,
       suit_4: initialSuit === 'suit_4' && !availInitial.isBooked,
+      suit_5: initialSuit === 'suit_5' && !availInitial.isBooked,
     });
     setCheckInTime('12:00 PM');
     setCheckOutTime('12:00 PM');
@@ -297,7 +299,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     const hasAnySuit = Object.values(selectedSuits).some(Boolean);
     if (!hasAnySuit) {
-      alert(language === 'hi' ? 'कृपया कम से कम एक कमरा (Suit) चुनें।' : 'Please select at least one suit.');
+      alert(language === 'hi' ? 'कृपया कम से कम एक कमरा (Suite) चुनें।' : 'Please select at least one suite.');
       return;
     }
 
@@ -328,6 +330,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         dayTotalAmount = perRoomRent * numRooms;
       }
 
+      const suit5Rent = selectedSuits.suit_5 ? (perRoomRent > 0 ? perRoomRent : 1) : 0;
+
       const finalNotes = encodeNotesWithMeta(
         notes.trim(),
         autoRef,
@@ -344,7 +348,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         stayType === 'HOURLY' ? hourlyHours : undefined,
         stayType === 'HOURLY' && hrRate > 0 ? hrRate : undefined,
         checkInTime.trim(),
-        checkOutTime.trim()
+        checkOutTime.trim(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        suit5Rent
       );
 
       const trimmedName = guestName.trim();
@@ -364,6 +374,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         suit_2: selectedSuits.suit_2 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_3: selectedSuits.suit_3 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_4: selectedSuits.suit_4 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
+        suit_5: suit5Rent,
         total_amount: dayTotalAmount > 0 ? dayTotalAmount : perRoomRent,
         meal_type_status: mealStatus,
         status: isMaintenance ? 'MAINTENANCE' : bookingStatus,
@@ -828,7 +839,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 {language === 'hi' ? 'कमरा आवंटन (सूट चुनें):' : 'Select Room(s) to Allocate:'}
               </label>
               <span className="text-[11px] text-slate-500 font-medium">
-                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suits selected'}
+                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
               </span>
             </div>
 
@@ -852,7 +863,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {SUITS.map((suit) => {
                 const isSelected = !!selectedSuits[suit.id];
                 const avail = getSuitAvailability(suit.id);
@@ -1091,7 +1102,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </span>
               ) : !Object.values(selectedSuits).some(Boolean) ? (
                 <span className="text-xs font-semibold text-slate-500">
-                  {language === 'hi' ? 'कृपया कम से कम एक कमरा चुनें' : 'Please select at least one suit'}
+                  {language === 'hi' ? 'कृपया कम से कम एक कमरा चुनें' : 'Please select at least one suite'}
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">

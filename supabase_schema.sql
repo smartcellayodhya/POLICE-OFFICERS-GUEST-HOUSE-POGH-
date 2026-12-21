@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.pogh_bookings (
     suit_2 NUMERIC(10, 2) DEFAULT 0.00,
     suit_3 NUMERIC(10, 2) DEFAULT 0.00,
     suit_4 NUMERIC(10, 2) DEFAULT 0.00,
+    suit_5 NUMERIC(10, 2) DEFAULT 0.00,
     total_amount NUMERIC(10, 2) DEFAULT 0.00,
     meal_type_status TEXT NOT NULL DEFAULT 'PAID', -- 'PAID', 'FREE', 'PENDING'
     status TEXT NOT NULL DEFAULT 'CONFIRMED',      -- 'CONFIRMED', 'CANCELLED', 'CHECKED_IN', 'CHECKED_OUT'
@@ -64,6 +65,7 @@ ON CONFLICT DO NOTHING;
 -- Run this block if your table was created previously
 -- ====================================================================
 ALTER TABLE public.pogh_bookings 
+    ADD COLUMN IF NOT EXISTS suit_5 NUMERIC(10, 2) DEFAULT 0.00,
     ADD COLUMN IF NOT EXISTS group_id TEXT,
     ADD COLUMN IF NOT EXISTS dispatch_no TEXT,
     ADD COLUMN IF NOT EXISTS check_in_time TEXT DEFAULT '12:00 PM',

@@ -20,6 +20,7 @@ import {
   extractHourlyRateFromNotes,
   getCurrentFormattedTime,
   updateNotesWithDatesAndTimes,
+  getAllocatedSuiteNames,
 } from '@/lib/bookingUtils';
 import { exportBookingsToExcel } from '@/lib/excel';
 import { REFERENCES, SUITS } from '@/lib/constants';
@@ -180,13 +181,10 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
 
       const stayNights = calculateStayNights(checkInDate, checkOutDate);
 
-      // Collect all unique suits booked across this stay
+      // Collect all unique suites booked across this stay
       const suitSet = new Set<string>();
       dayBookings.forEach((b) => {
-        if (Number(b.suit_1) > 0) suitSet.add('Suit 1');
-        if (Number(b.suit_2) > 0) suitSet.add('Suit 2');
-        if (Number(b.suit_3) > 0) suitSet.add('Suit 3');
-        if (Number(b.suit_4) > 0) suitSet.add('Suit 4');
+        getAllocatedSuiteNames(b).forEach((s) => suitSet.add(s));
       });
 
       // Calculate total stay rent & collections across days
@@ -282,10 +280,12 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
         return false;
       }
 
-      // Suit filter
+      // Suite filter
       if (suitFilter !== 'ALL') {
-        const suitName = suitFilter === 'suit_1' ? 'Suit 1' : suitFilter === 'suit_2' ? 'Suit 2' : suitFilter === 'suit_3' ? 'Suit 3' : 'Suit 4';
-        if (!stay.suits.includes(suitName)) return false;
+        const num = suitFilter.replace('suit_', '');
+        const suiteName = `Suite ${num}`;
+        const legacySuitName = `Suit ${num}`;
+        if (!stay.suits.includes(suiteName) && !stay.suits.includes(legacySuitName)) return false;
       }
 
       // Search term filter (uses deferred value for 60fps typing)
@@ -565,7 +565,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               onChange={(e) => setSuitFilter(e.target.value)}
               className="outline-none text-slate-800 text-xs bg-transparent cursor-pointer font-medium"
             >
-              <option value="ALL">{language === 'hi' ? 'सभी सूट' : 'All Suits'}</option>
+              <option value="ALL">{language === 'hi' ? 'सभी सूट' : 'All Suites'}</option>
               {SUITS.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}

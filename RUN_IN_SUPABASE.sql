@@ -88,3 +88,7 @@ INSERT INTO public.pogh_booking_requests (
     'PENDING',
     'Initial test request'
 ) ON CONFLICT (request_number) DO NOTHING;
+
+-- 6. Add Suite 5 column to bookings table (if not already present)
+ALTER TABLE public.pogh_bookings
+    ADD COLUMN IF NOT EXISTS suit_5 NUMERIC(10, 2) DEFAULT 0.00;
