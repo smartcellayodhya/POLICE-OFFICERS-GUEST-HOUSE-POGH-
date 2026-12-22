@@ -95,7 +95,9 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           <div className="p-5 border-b border-slate-800 relative bg-gradient-to-b from-slate-800/60 to-transparent">
             {/* Close button on mobile */}
             <button
+              type="button"
               onClick={onClose}
+              aria-label={language === 'hi' ? 'मेनू बंद करें' : 'Close menu'}
               className="absolute top-4 right-4 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 lg:hidden"
             >
               <X className="w-5 h-5" />

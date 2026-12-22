@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { ActivityLog, getActivityLogs, clearActivityLogs } from '@/lib/auditLog';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ActivityLog, getActivityLogs, fetchServerActivityLogs, clearActivityLogs } from '@/lib/auditLog';
 import { X, History, Trash2, Clock, Search, RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
 
@@ -14,16 +14,26 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
   const { language } = useLanguage();
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [filterQuery, setFilterQuery] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const refreshLogs = () => {
+  const refreshLogs = useCallback(async () => {
     setLogs(getActivityLogs());
-  };
+    setLoading(true);
+    try {
+      const serverRes = await fetchServerActivityLogs();
+      if (Array.isArray(serverRes.logs)) {
+        setLogs(serverRes.logs);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
       refreshLogs();
     }
-  }, [isOpen]);
+  }, [isOpen, refreshLogs]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -36,10 +46,10 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
 
   if (!isOpen) return null;
 
-  const handleClearLogs = () => {
+  const handleClearLogs = async () => {
     const msg = language === 'hi' ? 'क्या आप सभी एक्टिविटी लॉग हटाना चाहते हैं?' : 'Are you sure you want to clear all activity logs?';
     if (window.confirm(msg)) {
-      clearActivityLogs();
+      await clearActivityLogs();
       setLogs([]);
     }
   };
@@ -118,7 +128,7 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 overflow-hidden my-1 sm:my-6 flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 overflow-hidden my-1 sm:my-6 flex flex-col max-h-[90dvh] animate-in fade-in zoom-in-95 duration-150"
       >
         
         {/* Header */}
@@ -139,21 +149,27 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={refreshLogs}
+              aria-label={language === 'hi' ? 'रिफ्रेश करें' : 'Refresh'}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
               title={language === 'hi' ? 'रिफ्रेश करें' : 'Refresh'}
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
+              type="button"
               onClick={handleClearLogs}
+              aria-label={language === 'hi' ? 'सभी लॉग हटाएं' : 'Clear all logs'}
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
               title={language === 'hi' ? 'सभी लॉग हटाएं' : 'Clear all logs'}
             >
               <Trash2 className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={onClose}
+              aria-label={language === 'hi' ? 'बंद करें' : 'Close'}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
               title={language === 'hi' ? 'बंद करें' : 'Close'}
             >
@@ -171,13 +187,23 @@ export const AuditLogModal: React.FC<AuditLogModalProps> = ({ isOpen, onClose })
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
               placeholder={language === 'hi' ? 'लॉग में खोजें (नाम, पत्रांक, स्थिति)...' : 'Search logs...'}
-              className="w-full pl-9 pr-3.5 py-1.5 text-xs rounded-lg border border-slate-300 focus:border-amber-500 outline-none bg-white"
+              className="w-full pl-9 pr-8 py-1.5 text-base sm:text-xs rounded-lg border border-slate-300 focus:border-amber-500 outline-none bg-white"
             />
+            {filterQuery && (
+              <button
+                type="button"
+                onClick={() => setFilterQuery('')}
+                aria-label={language === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Log List */}
-        <div className="p-4 overflow-y-auto divide-y divide-slate-100 flex-1">
+        <div className="p-4 overflow-y-auto divide-y divide-slate-100 flex-1 pb-safe">
           {filteredLogs.length === 0 ? (
             <div className="py-12 text-center text-slate-400 text-xs">
               {language === 'hi' ? 'कोई लॉग उपलब्ध नहीं है।' : 'No activity logs found.'}

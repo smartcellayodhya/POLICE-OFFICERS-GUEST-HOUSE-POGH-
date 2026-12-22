@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthenticatedUser } from '@/lib/serverAuth';
+import { getAuthenticatedUser, checkRateLimit, getClientIp } from '@/lib/serverAuth';
 import { getServerSupabaseClient, isServiceRoleConfigured } from '@/lib/supabaseServer';
-import { Booking, BookingRequest } from '@/lib/types';
-import { getStayDates } from '@/lib/dateUtils';
+import { Booking } from '@/lib/types';
+import { getStayDates, shiftISODate } from '@/lib/dateUtils';
 import {
   generateBookingRef,
   generateDispatchNumber,
@@ -14,9 +14,12 @@ import {
 import { generateRequestNumber } from '@/lib/requestUtils';
 import { SUITS } from '@/lib/constants';
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_SUIT_IDS = new Set<string>(SUITS.map((s) => s.id));
+
 // ─────────────────────────────────────────────────────────────
 // GET /api/booking-requests:
-// 1. If ?track=... -> Public tracking query
+// 1. If ?track=... -> Public tracking query (Exact match + Rate Limited)
 // 2. Otherwise -> Authenticated Admin / Operator list of all requests
 // ─────────────────────────────────────────────────────────────
 export async function GET(req: NextRequest) {
@@ -32,19 +35,33 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Public Tracking Query (Secure & Exact Match with Normalized 10-digit Mobile)
     if (trackQuery) {
-      const clean = trackQuery.trim();
-      const cleanMobile = clean.replace(/\D/g, '');
-      const normalizedMobile = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : '';
-      const isMobileQuery = normalizedMobile.length === 10 && clean.length >= 10 && /^[\d+\-\s()]+$/.test(clean);
-
-      // Enforce strict query constraints: either a full 10-digit mobile or a valid Request ID (min 6 chars)
-      if (!isMobileQuery && clean.length < 6) {
+      const ip = getClientIp(req);
+      const rateCheck = checkRateLimit(`track:${ip}`, 30, 60 * 1000);
+      if (!rateCheck.allowed) {
         return NextResponse.json(
           {
             success: false,
-            error: 'कृपया सही 10-अंकों का मोबाइल नंबर या पूर्ण Request ID (कम से कम 6 अक्षर) दर्ज करें।',
+            error: `अत्यधिक खोज प्रयास। कृपया ${rateCheck.retryAfterSec} सेकंड बाद पुनः प्रयास करें।`,
+            requests: [],
+          },
+          { status: 429 }
+        );
+      }
+
+      const clean = trackQuery.trim();
+      const cleanMobile = clean.replace(/\D/g, '');
+      const normalizedMobile = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : '';
+      const isMobileQuery =
+        normalizedMobile.length === 10 && clean.length >= 10 && /^[\d+\-\s()]+$/.test(clean);
+
+      const isValidReqCode = /^POGH-REQ-\d{6}-\d{3,6}$/i.test(clean);
+
+      if (!isMobileQuery && !isValidReqCode) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'कृपया सही 10-अंकों का मोबाइल नंबर या पूर्ण Request ID (उदा० POGH-REQ-202612-1234) दर्ज करें।',
             requests: [],
           },
           { status: 400 }
@@ -60,12 +77,11 @@ export async function GET(req: NextRequest) {
       if (isMobileQuery) {
         queryBuilder = queryBuilder.eq('mobile_number', normalizedMobile);
       } else {
-        queryBuilder = queryBuilder.ilike('request_number', clean);
+        // Exact match only (prevents ILIKE wildcard enumeration via % or _)
+        queryBuilder = queryBuilder.eq('request_number', clean.toUpperCase());
       }
 
-      const { data, error } = await queryBuilder
-        .order('created_at', { ascending: false })
-        .limit(10);
+      const { data, error } = await queryBuilder.order('created_at', { ascending: false }).limit(10);
 
       if (error) {
         console.error('Error tracking request:', error);
@@ -79,7 +95,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Authenticated Admin / Operator Query
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'अनधिकृत प्रवेश (Unauthorized: Please log in)' },
@@ -110,10 +126,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('GET /api/booking-requests error:', err);
-    return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: err.message || 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -122,7 +135,25 @@ export async function GET(req: NextRequest) {
 // ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const ip = getClientIp(req);
+    const rateCheck = checkRateLimit(`req_post:${ip}`, 10, 5 * 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `अत्यधिक अनुरोध। कृपया ${rateCheck.retryAfterSec} सेकंड बाद पुनः प्रयास करें।`,
+        },
+        { status: 429 }
+      );
+    }
+
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ success: false, error: 'अमान्य JSON डेटा (Invalid JSON body)' }, { status: 400 });
+    }
+
     const {
       guest_name,
       designation,
@@ -138,10 +169,9 @@ export async function POST(req: NextRequest) {
       check_in_time = '12:00 PM',
       check_out_time = '12:00 PM',
       stay_type = 'STANDARD',
-      requested_suits = [],
       number_of_guests = 1,
       notes = '',
-    } = body;
+    } = body || {};
 
     if (!guest_name || !mobile_number || !check_in_date || !check_out_date || !reference) {
       return NextResponse.json(
@@ -150,12 +180,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!ISO_DATE_RE.test(String(check_in_date)) || !ISO_DATE_RE.test(String(check_out_date))) {
+      return NextResponse.json(
+        { success: false, error: 'कृपया मान्य YYYY-MM-DD तिथि प्रारूप चुनें।' },
+        { status: 400 }
+      );
+    }
 
-    // Clean mobile number
-    const cleanMobile = mobile_number.replace(/\D/g, '');
+    const cleanMobile = String(mobile_number).replace(/\D/g, '');
     if (cleanMobile.length < 10) {
       return NextResponse.json(
         { success: false, error: 'अमान्य मोबाइल नंबर। कृपया 10 अंकों का सक्रिय नंबर दर्ज करें।' },
+        { status: 400 }
+      );
+    }
+
+    if (String(check_out_date) < String(check_in_date)) {
+      return NextResponse.json(
+        { success: false, error: 'प्रस्थान तिथि (Check-out Date) आगमन तिथि से पूर्व नहीं हो सकती।' },
         { status: 400 }
       );
     }
@@ -168,76 +210,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (check_out_date < check_in_date) {
-      return NextResponse.json(
-        { success: false, error: 'प्रस्थान तिथि (Check-out Date) आगमन तिथि से पूर्व नहीं हो सकती।' },
-        { status: 400 }
-      );
-    }
-
     const reqNumber = generateRequestNumber();
-
     const requestPayload = {
       request_number: reqNumber,
-      guest_name: guest_name.trim(),
-      designation: designation ? designation.trim() : null,
-      department: department ? department.trim() : null,
+      guest_name: String(guest_name).trim().slice(0, 120),
+      designation: designation ? String(designation).trim().slice(0, 120) : null,
+      department: department ? String(department).trim().slice(0, 120) : null,
       mobile_number: cleanMobile.slice(-10),
-      email: email ? email.trim() : null,
-      id_proof_type: id_proof_type || null,
-      id_proof_number: id_proof_number ? id_proof_number.trim() : null,
-      reference: reference || 'SSP SIR',
-      purpose: purpose ? purpose.trim() : null,
-      check_in_date,
-      check_out_date,
-      check_in_time: check_in_time.trim(),
-      check_out_time: check_out_time.trim(),
-      stay_type,
+      email: email ? String(email).trim().slice(0, 120) : null,
+      id_proof_type: id_proof_type ? String(id_proof_type).slice(0, 40) : null,
+      id_proof_number: id_proof_number ? String(id_proof_number).trim().slice(0, 60) : null,
+      reference: String(reference || 'SSP SIR').trim().slice(0, 120),
+      purpose: purpose ? String(purpose).trim().slice(0, 200) : null,
+      check_in_date: String(check_in_date),
+      check_out_date: String(check_out_date),
+      check_in_time: String(check_in_time || '12:00 PM').trim().slice(0, 24),
+      check_out_time: String(check_out_time || '12:00 PM').trim().slice(0, 24),
+      stay_type: stay_type === 'HOURLY' ? 'HOURLY' : 'STANDARD',
       requested_suits: [],
-      number_of_guests: Number(number_of_guests) || 1,
+      number_of_guests: Math.min(20, Math.max(1, Number(number_of_guests) || 1)),
       status: 'PENDING',
-      notes: notes ? notes.trim() : null,
+      notes: notes ? String(notes).trim().slice(0, 500) : null,
     };
 
-    if (client) {
-      const { data, error } = await client
-        .from('pogh_booking_requests')
-        .insert([requestPayload])
-        .select()
-        .single();
+    const { data, error } = await client
+      .from('pogh_booking_requests')
+      .insert([requestPayload])
+      .select()
+      .single();
 
-      if (error) {
-        console.error('Failed to insert booking request into Supabase:', error);
-        const isTableMissing = error.code === 'PGRST205' || error.message?.includes('schema cache');
-        return NextResponse.json(
-          {
-            success: false,
-            error: isTableMissing
-              ? 'डेटाबेस में pogh_booking_requests टेबल अनुपलब्ध है। कृपया Supabase SQL Editor में RUN_IN_SUPABASE.sql रन करें।'
-              : `डेटाबेस में सेव करने में त्रुटि: ${error.message}`,
-          },
-          { status: 500 }
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        request_number: reqNumber,
-        request: data,
-      });
+    if (error) {
+      console.error('Failed to insert booking request into Supabase:', error);
+      const isTableMissing = error.code === 'PGRST205' || error.message?.includes('schema cache');
+      return NextResponse.json(
+        {
+          success: false,
+          error: isTableMissing
+            ? 'डेटाबेस में pogh_booking_requests टेबल अनुपलब्ध है। कृपया Supabase SQL Editor में RUN_IN_SUPABASE.sql रन करें।'
+            : `डेटाबेस में सेव करने में त्रुटि: ${error.message}`,
+        },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({
       success: true,
       request_number: reqNumber,
-      request: { id: `req-${Date.now()}`, ...requestPayload },
+      request: data,
     });
   } catch (err: any) {
     console.error('POST /api/booking-requests error:', err);
-    return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: err.message || 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -246,7 +269,7 @@ export async function POST(req: NextRequest) {
 // ─────────────────────────────────────────────────────────────
 export async function PUT(req: NextRequest) {
   try {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'अनधिकृत प्रवेश (Unauthorized: Please log in)' },
@@ -254,7 +277,6 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    // Role Enforcement: Only Admin & Operator can approve or reject requests
     if (user.role !== 'admin' && user.role !== 'operator') {
       return NextResponse.json(
         {
@@ -269,33 +291,21 @@ export async function PUT(req: NextRequest) {
     try {
       body = await req.json();
     } catch {
-      return NextResponse.json(
-        { success: false, error: 'Invalid JSON request body' },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, error: 'Invalid JSON request body' }, { status: 400 });
     }
     const { action, requestId } = body || {};
 
     if (!requestId || !action) {
-      return NextResponse.json(
-        { success: false, error: 'requestId and action are required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, error: 'requestId and action are required' }, { status: 400 });
     }
 
     if (!isServiceRoleConfigured()) {
-      return NextResponse.json(
-        { success: false, error: 'सर्वर पर SUPABASE_SERVICE_ROLE_KEY कॉन्फ़िगर नहीं है।' },
-        { status: 500 }
-      );
+      return NextResponse.json({ success: false, error: 'सर्वर पर SUPABASE_SERVICE_ROLE_KEY कॉन्फ़िगर नहीं है।' }, { status: 500 });
     }
 
     const client = getServerSupabaseClient();
     if (!client) {
-      return NextResponse.json(
-        { success: false, error: 'Database client not configured on server' },
-        { status: 500 }
-      );
+      return NextResponse.json({ success: false, error: 'Database client not configured on server' }, { status: 500 });
     }
 
     // ACTION: REJECT
@@ -330,7 +340,6 @@ export async function PUT(req: NextRequest) {
         .neq('status', 'APPROVED');
 
       if (error) {
-        console.error('Failed to reject booking request:', error);
         return NextResponse.json({ success: false, error: error.message }, { status: 500 });
       }
 
@@ -342,8 +351,19 @@ export async function PUT(req: NextRequest) {
 
     // ACTION: APPROVE
     if (action === 'APPROVE') {
+      const rawSuits = Array.isArray(body.assignedSuits) ? body.assignedSuits : [];
+      const assignedSuits: string[] = Array.from(
+        new Set<string>(rawSuits.filter((s: any) => typeof s === 'string' && VALID_SUIT_IDS.has(s)))
+      );
+
+      if (assignedSuits.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'कृपया कम से कम एक मान्य कमरा (Suite 1-5) आवंटित करें।' },
+          { status: 400 }
+        );
+      }
+
       const {
-        assignedSuits = ['suit_1'],
         suitRates = {},
         reference,
         dispatchNo,
@@ -351,7 +371,6 @@ export async function PUT(req: NextRequest) {
         notes = '',
       } = body;
 
-      // 1. Fetch the request details
       const { data: request, error: reqFetchErr } = await client
         .from('pogh_booking_requests')
         .select('*')
@@ -359,44 +378,48 @@ export async function PUT(req: NextRequest) {
         .single();
 
       if (reqFetchErr || !request) {
-        return NextResponse.json(
-          { success: false, error: 'अनुरोध रिकॉर्ड नहीं मिला।' },
-          { status: 404 }
-        );
+        return NextResponse.json({ success: false, error: 'अनुरोध रिकॉर्ड नहीं मिला।' }, { status: 404 });
       }
 
       if (request.status === 'APPROVED') {
-        return NextResponse.json(
-          { success: false, error: 'यह अनुरोध पहले ही स्वीकृत किया जा चुका है।' },
-          { status: 400 }
-        );
+        return NextResponse.json({ success: false, error: 'यह अनुरोध पहले ही स्वीकृत किया जा चुका है।' }, { status: 409 });
       }
 
       if (request.status === 'REJECTED') {
-        return NextResponse.json(
-          { success: false, error: 'अस्वीकृत अनुरोध को सीधे स्वीकृत नहीं किया जा सकता।' },
-          { status: 400 }
-        );
+        return NextResponse.json({ success: false, error: 'अस्वीकृत अनुरोध को सीधे स्वीकृत नहीं किया जा सकता।' }, { status: 400 });
       }
 
-      // 2. Prepare Confirmed Booking Records
       const checkInDate = request.check_in_date;
       const checkOutDate = request.check_out_date;
       const isHourlyReq = request.stay_type === 'HOURLY';
       const stayDates = isHourlyReq ? [checkInDate] : getStayDates(checkInDate, checkOutDate);
-      const stayHoursVal = isHourlyReq
-        ? Number(body.stayHours) || calculateStayHours(request.check_in_time || '10:00 AM', request.check_out_time || '02:00 PM') || 4
-        : undefined;
+
+      // Extract requested hours from payload or request.notes fallback before defaulting to time diff
+      const notesHourMatch = String(request.notes || '').match(/(\d+(?:\.\d+)?)\s*(?:घंटे|hrs?|hours?)/i);
+      const parsedReqHours = notesHourMatch ? Number(notesHourMatch[1]) : 0;
+      let stayHoursVal: number | undefined;
+      if (isHourlyReq) {
+        const calcHrs =
+          request.check_in_time && request.check_out_time && request.check_in_time.trim() !== request.check_out_time.trim()
+            ? calculateStayHours(request.check_in_time, request.check_out_time)
+            : 0;
+        stayHoursVal = Number(body.stayHours) || parsedReqHours || calcHrs || 4;
+      }
       const hourlyRateVal = isHourlyReq && Number(body.hourlyRate) > 0 ? Number(body.hourlyRate) : undefined;
 
-      // Server-side conflict validation across stay dates
+      // Conflict validation across widened date window
+      const windowStart = shiftISODate(stayDates[0], -30);
+      const windowEnd = shiftISODate(stayDates[stayDates.length - 1], 1);
       const { data: activeDayRows } = await client
         .from('pogh_bookings')
         .select('*')
-        .in('booking_date', stayDates);
+        .neq('status', 'CANCELLED')
+        .gte('booking_date', windowStart)
+        .lte('booking_date', windowEnd);
+
       const existingOnDates = (activeDayRows || []).map((r: any) => ({
         ...r,
-        suit_5: Number(r.suit_5) > 0 ? Number(r.suit_5) : (parseBookingMeta(r.notes).suit5 || 0),
+        suit_5: Number(r.suit_5) > 0 ? Number(r.suit_5) : parseBookingMeta(r.notes).suit5 || 0,
       })) as Booking[];
 
       for (const sId of assignedSuits) {
@@ -420,12 +443,34 @@ export async function PUT(req: NextRequest) {
           );
         }
       }
-      
-      // 2. Fetch existing bookings to reliably generate next sequential booking reference and dispatch number
+
+      // Atomic conditional claim on PENDING status so concurrent approvals cannot create duplicates
+      const { data: claimedReq, error: claimErr } = await client
+        .from('pogh_booking_requests')
+        .update({
+          status: 'APPROVED',
+          approved_suits: assignedSuits,
+          action_by: user.displayName || user.username,
+          action_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+        .eq('status', 'PENDING')
+        .select('id')
+        .maybeSingle();
+
+      if (claimErr || !claimedReq) {
+        return NextResponse.json(
+          { success: false, error: 'यह अनुरोध पहले ही किसी अन्य ऑपरेटर द्वारा प्रोसेस किया जा चुका है।' },
+          { status: 409 }
+        );
+      }
+
+      // Fetch recent bookings ordered chronologically so sequential numbers never wrap around UUID sorting
       const { data: dbBookings } = await client
         .from('pogh_bookings')
         .select('group_id, dispatch_no, notes')
-        .order('id', { ascending: false })
+        .order('created_at', { ascending: false })
         .limit(2000);
 
       const existingForRefs = (dbBookings || []) as Booking[];
@@ -433,12 +478,11 @@ export async function PUT(req: NextRequest) {
       const finalDispatchNo = dispatchNo || generateDispatchNumber(existingForRefs);
       const guestReference = reference || request.reference || 'SSP SIR';
 
-      // Compute per-day tariff sum and room occupancy flags (1 marks free/govt occupancy)
-      const suit1Rate = assignedSuits.includes('suit_1') ? Number(suitRates['suit_1'] ?? 800) : 0;
-      const suit2Rate = assignedSuits.includes('suit_2') ? Number(suitRates['suit_2'] ?? 800) : 0;
-      const suit3Rate = assignedSuits.includes('suit_3') ? Number(suitRates['suit_3'] ?? 800) : 0;
-      const suit4Rate = assignedSuits.includes('suit_4') ? Number(suitRates['suit_4'] ?? 1200) : 0;
-      const suit5Rate = assignedSuits.includes('suit_5') ? Number(suitRates['suit_5'] ?? 800) : 0;
+      const suit1Rate = assignedSuits.includes('suit_1') ? Math.max(0, Number(suitRates['suit_1'] ?? 800)) : 0;
+      const suit2Rate = assignedSuits.includes('suit_2') ? Math.max(0, Number(suitRates['suit_2'] ?? 800)) : 0;
+      const suit3Rate = assignedSuits.includes('suit_3') ? Math.max(0, Number(suitRates['suit_3'] ?? 800)) : 0;
+      const suit4Rate = assignedSuits.includes('suit_4') ? Math.max(0, Number(suitRates['suit_4'] ?? 1200)) : 0;
+      const suit5Rate = assignedSuits.includes('suit_5') ? Math.max(0, Number(suitRates['suit_5'] ?? 800)) : 0;
 
       const suit1Amt = assignedSuits.includes('suit_1') ? Math.max(1, suit1Rate) : 0;
       const suit2Amt = assignedSuits.includes('suit_2') ? Math.max(1, suit2Rate) : 0;
@@ -505,7 +549,6 @@ export async function PUT(req: NextRequest) {
         notes: encodedNotes,
       }));
 
-      // Insert into pogh_bookings using server service client
       let { data: insertedBookings, error: bookingInsertErr } = await client
         .from('pogh_bookings')
         .insert(bookingRecords)
@@ -513,16 +556,17 @@ export async function PUT(req: NextRequest) {
 
       if (bookingInsertErr && bookingInsertErr.message?.includes('suit_5')) {
         const recordsWithoutSuit5 = bookingRecords.map(({ suit_5: _s5, ...rest }) => rest);
-        const retryRes = await client
-          .from('pogh_bookings')
-          .insert(recordsWithoutSuit5)
-          .select();
+        const retryRes = await client.from('pogh_bookings').insert(recordsWithoutSuit5).select();
         insertedBookings = retryRes.data;
         bookingInsertErr = retryRes.error;
       }
 
       if (bookingInsertErr) {
-        console.error('Failed to create booking records on approval:', bookingInsertErr);
+        // Revert atomic claim if booking creation failed
+        await client
+          .from('pogh_booking_requests')
+          .update({ status: 'PENDING', approved_suits: null, action_by: null, action_at: null })
+          .eq('id', requestId);
         return NextResponse.json(
           { success: false, error: `बुकिंग रिकॉर्ड बनाने में त्रुटि: ${bookingInsertErr.message}` },
           { status: 500 }
@@ -530,26 +574,11 @@ export async function PUT(req: NextRequest) {
       }
 
       const primaryBookingId = insertedBookings && insertedBookings[0] ? insertedBookings[0].id : null;
-
-      // 3. Mark request as APPROVED and check DB status error
-      const { error: reqUpdateErr } = await client
-        .from('pogh_booking_requests')
-        .update({
-          status: 'APPROVED',
-          approved_suits: assignedSuits,
-          approved_booking_id: primaryBookingId,
-          action_by: user.displayName || user.username,
-          action_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', requestId);
-
-      if (reqUpdateErr) {
-        console.error('Failed updating pogh_booking_requests status after insert:', reqUpdateErr);
-        return NextResponse.json(
-          { success: false, error: `बुकिंग बन गई लेकिन अनुरोध की स्थिति APPROVED अपडेट नहीं हो सकी: ${reqUpdateErr.message}` },
-          { status: 500 }
-        );
+      if (primaryBookingId) {
+        await client
+          .from('pogh_booking_requests')
+          .update({ approved_booking_id: primaryBookingId, updated_at: new Date().toISOString() })
+          .eq('id', requestId);
       }
 
       return NextResponse.json({
@@ -559,15 +588,9 @@ export async function PUT(req: NextRequest) {
       });
     }
 
-    return NextResponse.json(
-      { success: false, error: 'अमान्य कार्रवाई (Invalid action)' },
-      { status: 400 }
-    );
+    return NextResponse.json({ success: false, error: 'अमान्य कार्रवाई (Invalid action)' }, { status: 400 });
   } catch (err: any) {
     console.error('PUT /api/booking-requests error:', err);
-    return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: err.message || 'Internal server error' }, { status: 500 });
   }
 }

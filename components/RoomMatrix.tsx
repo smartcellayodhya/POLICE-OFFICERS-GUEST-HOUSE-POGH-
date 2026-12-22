@@ -3,7 +3,7 @@
 import React from 'react';
 import { Booking, BookingStatus } from '@/lib/types';
 import { SUITS } from '@/lib/constants';
-import { formatToDisplayDate, formatToHindiDate, formatToISODate } from '@/lib/dateUtils';
+import { formatToDisplayDate, formatToHindiDate, formatToISODate, getTodayIST } from '@/lib/dateUtils';
 import {
   extractGroupIdFromNotes,
   cleanNotesText,
@@ -23,7 +23,6 @@ import {
   IndianRupee,
   Clock,
   Plus,
-  Timer,
   LogIn,
   LogOut,
 } from 'lucide-react';
@@ -54,7 +53,7 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
   onUpdateStatus,
 }) => {
   const { language, t } = useLanguage();
-  const todayStr = formatToISODate(new Date());
+  const todayStr = getTodayIST();
   const isSelectedToday = selectedDate === todayStr;
 
   // Day Navigation (< Prev, Today, Next >)
@@ -74,24 +73,10 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
     onSelectDate(todayStr);
   };
 
-  const dateInputRef = React.useRef<HTMLInputElement>(null);
-
   const formatDateNumberDisplay = (isoStr: string) => {
     if (!isoStr || !isoStr.includes('-')) return isoStr;
     const [y, m, d] = isoStr.split('-');
     return `${d}-${m}-${y}`;
-  };
-
-  const handleOpenCalendar = () => {
-    try {
-      if (dateInputRef.current && 'showPicker' in dateInputRef.current) {
-        dateInputRef.current.showPicker();
-      } else {
-        dateInputRef.current?.focus();
-      }
-    } catch {
-      dateInputRef.current?.focus();
-    }
   };
 
   // Helper to find all bookings for a specific suit on selectedDate (supports multiple hourly slots while deduplicating multi-day stays)
@@ -184,13 +169,12 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
 
             {/* Invisible native date input overlay covering the entire pill */}
             <input
-              ref={dateInputRef}
               type="date"
               value={selectedDate}
               onChange={(e) => {
                 if (e.target.value) onSelectDate(e.target.value);
               }}
-              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10"
+              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10 text-base"
               tabIndex={0}
               aria-label={language === 'hi' ? 'तारीख चुनें' : 'Select date'}
             />
@@ -382,7 +366,10 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                     <div className={`grid ${(isAdmin || isOperator) && onOpenRecordCollection ? 'grid-cols-2' : 'grid-cols-1'} gap-1 sm:gap-1.5 w-full`}>
                       <button
                         type="button"
-                        onClick={() => onSelectBooking(booking)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectBooking(booking);
+                        }}
                         className="min-w-0 h-7 sm:h-8 px-1.5 sm:px-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs overflow-hidden"
                       >
                         <FileText className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
@@ -409,7 +396,7 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                     {(isAdmin || isOperator) && onUpdateStatus && (
                       <button
                         type="button"
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation();
                           const nextStatus: BookingStatus = isInHouse ? 'CHECKED_OUT' : 'CHECKED_IN';
                           const confirmText =
@@ -417,7 +404,11 @@ export const RoomMatrix: React.FC<RoomMatrixProps> = ({
                               ? `${formatGuestDisplayName(booking.guest_name)} (${suit.name}) को ${isInHouse ? 'चेक-आउट' : 'चेक-इन'} दर्ज करें?`
                               : `Mark ${formatGuestDisplayName(booking.guest_name)} (${suit.name}) as ${isInHouse ? 'Checked-Out' : 'Checked-In'}?`;
                           if (window.confirm(confirmText)) {
-                            onUpdateStatus(booking, nextStatus, true);
+                            try {
+                              await onUpdateStatus(booking, nextStatus, true);
+                            } catch {
+                              // Alert already shown by parent handler
+                            }
                           }
                         }}
                         className={`w-full h-7 rounded-lg text-[10px] sm:text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs ${

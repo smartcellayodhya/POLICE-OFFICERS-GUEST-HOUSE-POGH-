@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Booking, BookingStatus } from '@/lib/types';
 import { SUITS } from '@/lib/constants';
 import {
   formatToDisplayDate,
   formatToHindiDate,
   formatToISODate,
+  getTodayIST,
   getDayOfWeekName,
 } from '@/lib/dateUtils';
 import {
@@ -51,11 +52,10 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
   onOpenRecordCollection,
 }) => {
   const { language, t } = useLanguage();
-  const todayStr = formatToISODate(new Date());
+  const todayStr = getTodayIST();
 
   // Starting date for the 7-day window (default: today)
   const [startDateStr, setStartDateStr] = useState<string>(todayStr);
-  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Generate the 7 consecutive days starting from startDateStr
   const sevenDays = useMemo(() => {
@@ -94,18 +94,6 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
 
   const handleResetToday = () => {
     setStartDateStr(todayStr);
-  };
-
-  const handleOpenCalendar = () => {
-    try {
-      if (dateInputRef.current && 'showPicker' in dateInputRef.current) {
-        dateInputRef.current.showPicker();
-      } else {
-        dateInputRef.current?.focus();
-      }
-    } catch {
-      dateInputRef.current?.focus();
-    }
   };
 
   // Helper to find a booking for a specific suite on a specific date (handles multi-day spans & allocations)
@@ -280,24 +268,17 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
             </button>
 
             {/* Date Picker Button */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={handleOpenCalendar}
-                className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition shadow-xs"
-              >
-                <span>{formatToDisplayDate(sevenDays[0])}</span>
-                <Calendar className="w-3.5 h-3.5 text-amber-400" />
-              </button>
+            <div className="relative flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
+              <span className="select-none">{formatToDisplayDate(sevenDays[0])}</span>
+              <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
 
               <input
-                ref={dateInputRef}
                 type="date"
                 value={startDateStr}
                 onChange={(e) => {
                   if (e.target.value) setStartDateStr(e.target.value);
                 }}
-                className="absolute inset-0 opacity-0 pointer-events-none w-full h-full"
+                className="absolute inset-0 opacity-0 cursor-pointer z-10 w-full h-full text-base"
                 aria-label={language === 'hi' ? 'प्रारंभ तिथि चुनें' : 'Select start date'}
               />
             </div>
@@ -404,7 +385,7 @@ export const RoomStatus7Days: React.FC<RoomStatus7DaysProps> = ({
             <div
               id={`day-card-${dateStr}`}
               key={dateStr}
-              className={`scroll-mt-20 bg-white rounded-2xl border transition shadow-xs overflow-hidden ${
+              className={`scroll-mt-28 bg-white rounded-2xl border transition shadow-xs overflow-hidden ${
                 isToday
                   ? 'border-amber-400 ring-2 ring-amber-400/30'
                   : 'border-slate-200'

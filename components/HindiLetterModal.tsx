@@ -15,9 +15,11 @@ import {
   isHourlyBooking,
   extractStayHoursFromNotes,
   extractHourlyRateFromNotes,
+  parseBookingMeta,
   getAllocatedSuiteNames,
   getBookingSuiteAmount,
   getMaxSuiteRate,
+  calculateBookingRent,
 } from '@/lib/bookingUtils';
 import { X, Printer, Download, Share2 } from 'lucide-react';
 import { downloadElementAsPDF, printDocumentDirectly } from '@/lib/pdfUtils';
@@ -42,13 +44,20 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
   // Dynamic In-Charge / Contact Person (Editable and persists in localStorage)
   const [contactPerson, setContactPerson] = useState<string>('उ0नि0 यदुनाथ मो0न0-8317041684');
-  const [checkInTime, setCheckInTime] = useState('12:00 PM');
-  const [checkOutTime, setCheckOutTime] = useState('12:00 PM');
+  const [checkInTime, setCheckInTime] = useState(() => {
+    const meta = parseBookingMeta(booking?.notes);
+    return booking?.check_in_time || meta.checkInTime || '12:00 PM';
+  });
+  const [checkOutTime, setCheckOutTime] = useState(() => {
+    const meta = parseBookingMeta(booking?.notes);
+    return booking?.check_out_time || meta.checkOutTime || '12:00 PM';
+  });
 
   useEffect(() => {
     if (booking) {
-      setCheckInTime(booking.check_in_time || '12:00 PM');
-      setCheckOutTime(booking.check_out_time || '12:00 PM');
+      const meta = parseBookingMeta(booking.notes);
+      setCheckInTime(booking.check_in_time || meta.checkInTime || '12:00 PM');
+      setCheckOutTime(booking.check_out_time || meta.checkOutTime || '12:00 PM');
     }
   }, [booking]);
 
@@ -85,7 +94,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   let checkOutDate = notesCout || sortedDates[sortedDates.length - 1];
 
   // If no notesCout is recorded, default checkout to day after the final occupied night
-  if (!isHourly && !notesCout && sortedDates.length >= 1) {
+  if (!isHourly && !notesCout && sortedDates.length > 1) {
     const nextDay = new Date(checkOutDate + 'T00:00:00');
     if (!isNaN(nextDay.getTime())) {
       nextDay.setDate(nextDay.getDate() + 1);
@@ -97,7 +106,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   const dCin = new Date(checkInDate + 'T00:00:00');
   const dCout = new Date(checkOutDate + 'T00:00:00');
   const diffDays = Math.round((dCout.getTime() - dCin.getTime()) / 86400000);
-  const totalDays = isHourly ? 1 : (diffDays > 0 ? diffDays : 1);
+  const totalDays = isHourly ? 1 : Math.max(diffDays > 0 ? diffDays : 1, allGuestBookings.length);
 
   const docYear = checkInDate?.slice(0, 4) || String(new Date().getFullYear());
   // Reference and dispatch number
@@ -150,6 +159,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
   }
 
   const bookingRent = calculatedRent;
+  const dailyStayTotalRent = calculateBookingRent(booking) || (isMixedRoomRates ? bookingRent : bookingRent * numRooms);
   const hasRentAmount = !isNaN(bookingRent) && bookingRent > 0;
   const rentDisplay = hasRentAmount ? `₹${bookingRent.toLocaleString('en-IN')}/-` : 'As per applicable';
   const reservationVerb = numRooms > 1 ? 'आरक्षित किए गए हैं' : 'आरक्षित किया गया है';
@@ -182,7 +192,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
     check_out_time: checkOutTime,
     suits: suitNames,
     total_days: totalDays,
-    total_amount: hasRentAmount ? bookingRent : 0,
+    total_amount: dailyStayTotalRent > 0 ? dailyStayTotalRent : 0,
     meal_type_status: booking.meal_type_status || 'PAID',
     contact_person: contactPerson,
     dates: sortedDates,
@@ -217,7 +227,10 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
 
   const handleWhatsApp = () => {
     const url = getWhatsAppUrl(letterDetails);
-    window.open(url, '_blank');
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!opened) {
+      window.location.href = url;
+    }
   };
 
   return (
@@ -340,7 +353,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
             {/* Auto Dispatch Number & Hindi Date */}
             <div className="flex justify-between items-center text-xs font-semibold text-slate-800 mb-4">
               <div>
-                पत्रांक: <span className="font-bold text-blue-900">पी.ओ.जी.एच. / 2026 / {dispatchNo}</span>
+                पत्रांक: <span className="font-bold text-blue-900">पी.ओ.जी.एच. / {docYear} / {dispatchNo}</span>
               </div>
               <div>दिनांक: {todayHindi}</div>
             </div>
@@ -361,7 +374,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
               className="mb-4 p-2 bg-slate-50 border-l-4 border-blue-900 text-slate-900 font-bold text-xs sm:text-sm"
               style={{ borderLeftColor: '#1e3a8a', backgroundColor: '#f8fafc', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
             >
-              विषय: पुलिस ऑफिसर्स गेस्ट हाउस में सूट आरक्षित किये जाने की पुष्टि के संबंध में।
+              विषय: पुलिस ऑफिसर्स गेस्ट हाउस में सुइट आरक्षित किये जाने की पुष्टि के संबंध में।
             </div>
 
             {/* Salutation and Body */}
@@ -459,7 +472,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
                       className="w-[34%] px-3.5 font-semibold text-slate-700 border-r border-slate-200"
                       style={{ verticalAlign: 'middle', borderRightColor: '#e2e8f0', paddingTop: '5px', paddingBottom: '9px', lineHeight: '1.25' }}
                     >
-                      सूट नम्बर
+                      सुइट नम्बर
                     </td>
                     <td
                       className="w-[66%] px-3.5 font-bold text-blue-900"
@@ -548,7 +561,7 @@ export const HindiLetterModal: React.FC<HindiLetterModalProps> = ({
             </p>
 
             {/* Bottom Row: Left has प्रतिलिपि, Right has आज्ञा से / वरिष्ठ पुलिस अधीक्षक */}
-            <div data-pdf-block="true" className="flex flex-col sm:flex-row items-start justify-between gap-4 sm:gap-6 pt-1">
+            <div data-pdf-block="true" className="flex flex-row items-start justify-between gap-4 sm:gap-6 pt-1">
               {/* Left Side: प्रतिलिपि */}
               <div className="flex-1 text-xs text-slate-800 space-y-1">
                 <div className="font-bold text-slate-900">प्रतिलिपि:</div>

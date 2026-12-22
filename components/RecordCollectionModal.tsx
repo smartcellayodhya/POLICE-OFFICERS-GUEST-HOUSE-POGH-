@@ -8,11 +8,11 @@ import {
   extractCheckInDateFromNotes,
   extractCheckOutDateFromNotes,
   extractRatePerRoomFromNotes,
-  extractFoodAmountFromNotes,
-  extractExpenditureFromNotes,
+  calculateBookingFoodAmount,
+  calculateBookingExpenditure,
+  calculateBookingRent,
   extractPaymentModeFromNotes,
   extractCollectionNoteFromNotes,
-  getBookingSuitsList,
   formatGuestDisplayName,
   isHourlyBooking,
   extractStayHoursFromNotes,
@@ -21,6 +21,7 @@ import {
   isBankPaymentMode,
   getAllocatedSuiteNames,
   getMaxSuiteRate,
+  getBookingSuiteAmount,
 } from '@/lib/bookingUtils';
 import { calculateStayNights, formatToDisplayDate, formatToHindiDate } from '@/lib/dateUtils';
 import {
@@ -83,34 +84,48 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
   // Determine full stay data
   const allGuestBookings = relatedBookings.length > 0 ? relatedBookings : (booking ? [booking] : []);
 
+  const prevIsOpenRef = React.useRef<boolean>(false);
+  const initializedBookingIdRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (booking && isOpen) {
-      // Determine existing rate
+    const justOpened = isOpen && (!prevIsOpenRef.current || initializedBookingIdRef.current !== (booking?.id || null));
+    prevIsOpenRef.current = isOpen;
+    if (booking && justOpened) {
+      initializedBookingIdRef.current = booking.id;
       const isHourly = isHourlyBooking(booking);
-      const stayHours = booking.stay_hours || extractStayHoursFromNotes(booking.notes) || 1;
+      const stayHours = booking.stay_hours || extractStayHoursFromNotes(booking.notes) || 2;
       const hourlyRate = booking.hourly_rate || extractHourlyRateFromNotes(booking.notes) || 0;
       const metaRate = extractRatePerRoomFromNotes(booking.notes);
       const suitRate = getMaxSuiteRate(booking);
-      let defaultRate = metaRate > 0 ? metaRate : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
+
+      const paidSuites = ['suit_1', 'suit_2', 'suit_3', 'suit_4', 'suit_5']
+        .map((id) => getBookingSuiteAmount(booking, id as any))
+        .filter((amt) => amt > 1);
+      const hasMixedRates = paidSuites.length > 1 && new Set(paidSuites).size > 1;
+      const roomsCnt = getAllocatedSuiteNames(booking).length || 1;
+
+      let defaultRate = metaRate > 0
+        ? metaRate
+        : hasMixedRates
+        ? Math.round(calculateBookingRent(booking) / roomsCnt)
+        : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
+
       if (isHourly && defaultRate === 0 && hourlyRate > 0) {
         defaultRate = hourlyRate * stayHours;
       }
       setRoomRentInput(defaultRate > 0 ? String(defaultRate) : '');
 
-      // Existing food amount
-      const existingFood = extractFoodAmountFromNotes(booking.notes) || Number(booking.food_amount) || 0;
+      const existingFood = calculateBookingFoodAmount(booking);
       setFoodAmountInput(existingFood > 0 ? String(existingFood) : '');
 
-      // Existing expenditure
-      const existingExp = extractExpenditureFromNotes(booking.notes) || Number(booking.expenditure) || 0;
+      const existingExp = calculateBookingExpenditure(booking);
       setExpenditureInput(existingExp > 0 ? String(existingExp) : '');
 
-      // Parse metadata for individual item payment modes
       const meta = parseBookingMeta(booking.notes);
       const existingPay = (booking.payment_mode || extractPaymentModeFromNotes(booking.notes) || 'CASH').toUpperCase();
       const defaultRent: 'CASH' | 'UPI' | 'GOVT' =
         (meta.rentPaymentMode as any) ||
-        (isBankPaymentMode(existingPay) ? 'UPI' : (existingPay === 'GOVT' ? 'GOVT' : 'CASH'));
+        (isBankPaymentMode(existingPay) ? 'UPI' : (['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(existingPay) ? 'GOVT' : 'CASH'));
       const defaultFood: 'CASH' | 'UPI' =
         (meta.foodPaymentMode as any) ||
         (isBankPaymentMode(existingPay) ? 'UPI' : 'CASH');
@@ -122,23 +137,23 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
       setFoodPaymentMode(defaultFood);
       setExpPaymentMode(defaultExp);
 
-      // Remarks
       const existingNote = extractCollectionNoteFromNotes(booking.notes);
       setRemarks(existingNote);
-
-      // Status
       setMarkCheckedOut(booking.status !== 'CHECKED_OUT');
+    }
+    if (!isOpen) {
+      initializedBookingIdRef.current = null;
     }
   }, [booking, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !submitting) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, submitting]);
 
   if (!isOpen || !booking) return null;
 
@@ -218,12 +233,14 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
       className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         {/* Fixed Header */}
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between border-b border-amber-500 shrink-0">
@@ -352,7 +369,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                   value={isGovtRent ? '0' : roomRentInput}
                   onChange={(e) => setRoomRentInput(e.target.value)}
                   placeholder={language === 'hi' ? 'दैनिक कमरा दर (उदा. 500)' : 'Enter room rent per day'}
-                  className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900 disabled:bg-purple-50 disabled:text-purple-800"
+                  className="w-full pl-7 pr-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900 disabled:bg-purple-50 disabled:text-purple-800"
                 />
               </div>
 
@@ -414,7 +431,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                     value={foodAmountInput}
                     onChange={(e) => setFoodAmountInput(e.target.value)}
                     placeholder="0"
-                    className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900"
+                    className="w-full pl-7 pr-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900"
                   />
                 </div>
               </div>
@@ -460,7 +477,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                     value={expenditureInput}
                     onChange={(e) => setExpenditureInput(e.target.value)}
                     placeholder="0"
-                    className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900"
+                    className="w-full pl-7 pr-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none transition bg-white font-mono font-semibold text-slate-900"
                   />
                 </div>
               </div>
@@ -491,7 +508,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
                   placeholder={language === 'hi' ? 'उदा. यूपीआई संदर्भ / रसीद विवरण' : 'e.g. UPI ref or receipt details'}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 outline-none"
+                  className="w-full px-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 outline-none"
                 />
               </div>
             </div>
@@ -533,11 +550,17 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
               <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] font-mono flex-wrap gap-1">
                 <div className="flex items-center gap-1.5 text-blue-300 bg-blue-950/60 px-2 py-0.5 rounded border border-blue-800/60">
                   <span className="w-2 h-2 rounded-full bg-blue-400"></span>
-                  <span><strong>बैंक / UPI शुद्ध:</strong> ₹{netBank.toLocaleString('en-IN')}</span>
+                  <span>
+                    <strong>{language === 'hi' ? 'बैंक / UPI शुद्ध:' : 'Net Bank / UPI:'}</strong>{' '}
+                    {netBank < 0 ? `-₹${Math.abs(netBank).toLocaleString('en-IN')}` : `₹${netBank.toLocaleString('en-IN')}`}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/60">
                   <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  <span><strong>नकद शुद्ध:</strong> ₹{netCash.toLocaleString('en-IN')}</span>
+                  <span>
+                    <strong>{language === 'hi' ? 'नकद शुद्ध:' : 'Net Cash:'}</strong>{' '}
+                    {netCash < 0 ? `-₹${Math.abs(netCash).toLocaleString('en-IN')}` : `₹${netCash.toLocaleString('en-IN')}`}
+                  </span>
                 </div>
               </div>
             </div>
@@ -545,7 +568,7 @@ export const RecordCollectionModal: React.FC<RecordCollectionModalProps> = ({
           </div>
 
           {/* Fixed Footer with Action Buttons */}
-          <div className="px-4 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+          <div className="px-4 py-3.5 pb-safe bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
             <button
               type="button"
               onClick={onClose}

@@ -22,7 +22,7 @@ import {
   isSuitAllocatedInBooking,
 } from '@/lib/bookingUtils';
 import { AuthUser, getLoggedInUser, logoutUser } from '@/lib/auth';
-import { formatToISODate } from '@/lib/dateUtils';
+import { getTodayIST } from '@/lib/dateUtils';
 import {
   apiFetchBookings,
   apiCreateBookings,
@@ -97,20 +97,28 @@ function HomePageContent() {
   // Authentication State
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState(() => {
+    if (typeof window !== 'undefined' && getLoggedInUser()) {
+      return false;
+    }
+    return true;
+  });
   const [logoutReason, setLogoutReason] = useState<'manual' | 'inactivity' | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [isManualRefreshing, setIsManualRefreshing] = useState<boolean>(false);
 
   // Navigation Tab State
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [matrixViewMode, setMatrixViewMode] = useState<'7days' | 'schedule'>('7days');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Date Selection State (Default: Today)
-  const [selectedDate, setSelectedDate] = useState<string>(() => formatToISODate(new Date()));
+  // Date Selection State (Default: Today IST)
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIST());
 
-  // Data State - Stale-while-revalidate for instant 0ms initial render
+  // Data State - hydrate cache only when an active user session exists
   const [bookings, setBookings] = useState<Booking[]>(() => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && getLoggedInUser()) {
       try {
         const cached = getLocalBookings();
         if (cached && cached.length > 0) return cached;
@@ -123,7 +131,7 @@ function HomePageContent() {
 
   // Booking Requests State
   const [bookingRequests, setBookingRequests] = useState<BookingRequest[]>(() => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && getLoggedInUser()) {
       try {
         const cached = getLocalBookingRequests();
         if (cached && cached.length > 0) return cached;
@@ -134,7 +142,7 @@ function HomePageContent() {
     return [];
   });
   const [loading, setLoading] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && getLoggedInUser()) {
       try {
         const cached = getLocalBookings();
         return !cached || cached.length === 0;
@@ -164,10 +172,24 @@ function HomePageContent() {
   const [isCollectionModalOpen, setIsCollectionModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [bookingsPreset, setBookingsPreset] = useState<'ALL' | 'STANDARD' | 'HOURLY'>('ALL');
+  const [bookingsSearchSeed, setBookingsSearchSeed] = useState<string>('');
   const [bookingsPresetKey, setBookingsPresetKey] = useState(0);
 
   const handleSplashFinish = useCallback(() => {
     setShowSplash(false);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, []);
 
   // Check login, verify server cookie/token silently, and sync URL route on mount
@@ -181,7 +203,9 @@ function HomePageContent() {
         fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
           .then((res) => {
             if (res.status === 401) {
-              logoutUser();
+              void logoutUser();
+              setBookings([]);
+              setBookingRequests([]);
               setCurrentUser(null);
             }
           })
@@ -226,11 +250,9 @@ function HomePageContent() {
       const now = Date.now();
       if (last > 0 && now - last > INACTIVITY_TIMEOUT_MS) {
         setLogoutReason('inactivity');
-        logoutUser();
-        try {
-          localStorage.removeItem('pogh_bookings_cache');
-        } catch {}
+        void logoutUser();
         setBookings([]);
+        setBookingRequests([]);
         setCurrentUser(null);
         return true;
       }
@@ -294,7 +316,12 @@ function HomePageContent() {
     };
   }, [currentUser]);
 
-  const handleSelectTab = (tab: NavTab) => {
+  const handleSelectTab = (tab: NavTab, options?: { preserveFilters?: boolean }) => {
+    if (tab === 'bookings' && !options?.preserveFilters) {
+      setBookingsPreset('ALL');
+      setBookingsSearchSeed('');
+      setBookingsPresetKey((k) => k + 1);
+    }
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
       const url = tab === 'dashboard' ? '/' : `/${tab}`;
@@ -304,13 +331,18 @@ function HomePageContent() {
     }
   };
 
-  const handleLogout = () => {
+  const handleNavigateToBookingsFiltered = (preset: 'ALL' | 'STANDARD' | 'HOURLY', searchSeed: string = '') => {
+    setBookingsPreset(preset);
+    setBookingsSearchSeed(searchSeed);
+    setBookingsPresetKey((k) => k + 1);
+    handleSelectTab('bookings', { preserveFilters: true });
+  };
+
+  const handleLogout = async () => {
     setLogoutReason('manual');
-    logoutUser();
-    try {
-      localStorage.removeItem('pogh_bookings_cache');
-    } catch {}
+    await logoutUser();
     setBookings([]);
+    setBookingRequests([]);
     setCurrentUser(null);
   };
 
@@ -344,7 +376,9 @@ function HomePageContent() {
     try {
       const serverRes = await apiFetchBookings();
       if (serverRes.unauthorized) {
-        logoutUser();
+        await logoutUser();
+        setBookings([]);
+        setBookingRequests([]);
         setCurrentUser(null);
         setLoading(false);
         return;
@@ -353,11 +387,16 @@ function HomePageContent() {
         const hydrated = (serverRes.bookings as any[]).map(hydrateBooking);
         setBookings(hydrated);
         saveLocalBookings(hydrated);
+        setLastSyncedAt(Date.now());
+        setIsOnline(true);
         setLoading(false);
         return;
       }
     } catch (apiErr) {
       console.warn('Server bookings API unavailable, trying direct connection / cache:', apiErr);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+      }
     }
 
     if (configured) {
@@ -373,6 +412,8 @@ function HomePageContent() {
             const hydrated = (data as any[]).map(hydrateBooking);
             setBookings(hydrated);
             saveLocalBookings(hydrated);
+            setLastSyncedAt(Date.now());
+            setIsOnline(true);
             setLoading(false);
             return;
           }
@@ -386,6 +427,9 @@ function HomePageContent() {
     const local = getLocalBookings();
     const hydratedLocal = (local || []).map(hydrateBooking);
     setBookings(hydratedLocal);
+    if (typeof navigator !== 'undefined') {
+      setIsOnline(navigator.onLine);
+    }
     setLoading(false);
   }, []);
 
@@ -395,6 +439,13 @@ function HomePageContent() {
   const fetchBookingRequests = useCallback(async () => {
     try {
       const res = await apiFetchBookingRequests();
+      if (res.unauthorized) {
+        await logoutUser();
+        setBookings([]);
+        setBookingRequests([]);
+        setCurrentUser(null);
+        return;
+      }
       if (res.success && res.requests) {
         setBookingRequests(res.requests);
         const pendingCount = res.requests.filter((r) => r.status === 'PENDING').length;
@@ -407,6 +458,16 @@ function HomePageContent() {
       console.error('Error fetching booking requests:', err);
     }
   }, []);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (isManualRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await Promise.all([fetchBookings(), fetchBookingRequests()]);
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  }, [isManualRefreshing, fetchBookings, fetchBookingRequests]);
 
   // Realtime Sync Listener & Heartbeat Polling (Bookings & Requests)
   useEffect(() => {
@@ -525,8 +586,9 @@ function HomePageContent() {
     extraUpdates?: Partial<Booking>
   ) => {
     if (currentUser?.role !== 'admin' && currentUser?.role !== 'operator') {
-      alert('केवल एडमिन व ऑपरेटर को स्थिति अद्यतन करने की अनुमति है।');
-      return;
+      const msg = 'केवल एडमिन व ऑपरेटर को स्थिति अद्यतन करने की अनुमति है।';
+      alert(msg);
+      throw new Error(msg);
     }
 
     const refCode = booking.group_id || extractGroupIdFromNotes(booking.notes);
@@ -544,7 +606,9 @@ function HomePageContent() {
       return;
     }
 
-    alert('त्रुटि: ' + (apiRes.error || 'सर्वर पर स्थिति बदलने में विफल'));
+    const errMsg = apiRes.error || 'सर्वर पर स्थिति बदलने में विफल';
+    alert('त्रुटि: ' + errMsg);
+    throw new Error(errMsg);
   };
 
   // Open Letter Modal
@@ -719,13 +783,15 @@ function HomePageContent() {
         expenditure: data.expenditure,
         payment_mode: data.paymentMode,
         collected_by: collectorName,
-        collection_date: formatToISODate(new Date()),
+        collection_date: getTodayIST(),
       });
       setIsReceiptModalOpen(true);
       return;
     }
 
-    alert('त्रुटि: ' + (apiRes.error || 'सर्वर पर भुगतान रिकॉर्ड करने में विफल'));
+    const errMsg = apiRes.error || 'सर्वर पर भुगतान रिकॉर्ड करने में विफल';
+    alert('त्रुटि: ' + errMsg);
+    throw new Error(errMsg);
   };
 
   // Related bookings for letter
@@ -850,6 +916,10 @@ function HomePageContent() {
             onLogout={handleLogout}
             pendingRequestsCount={actionablePendingCount}
             onNavigateToRequests={() => handleSelectTab('requests')}
+            isOnline={isOnline}
+            lastSyncedAt={lastSyncedAt}
+            isRefreshing={isManualRefreshing}
+            onManualRefresh={handleManualRefresh}
           />
 
 
@@ -872,11 +942,7 @@ function HomePageContent() {
               <StatsCards 
                 bookings={bookings} 
                 onOpenMonthlyCollection={() => handleSelectTab('monthly')}
-                onFilterShortBookings={() => {
-                  setBookingsPreset('HOURLY');
-                  setBookingsPresetKey((k) => k + 1);
-                  handleSelectTab('bookings');
-                }}
+                onFilterShortBookings={() => handleNavigateToBookingsFiltered('HOURLY', '')}
               />
               
               <RoomMatrix
@@ -965,6 +1031,7 @@ function HomePageContent() {
                 isAdmin={isAdmin}
                 isOperator={isOperator}
                 initialStayTypeFilter={bookingsPreset}
+                initialSearchTerm={bookingsSearchSeed}
                 filterTriggerKey={bookingsPresetKey}
                 onOpenLetter={handleOpenLetter}
                 onOpenReceipt={handleOpenReceipt}
@@ -995,7 +1062,7 @@ function HomePageContent() {
                 onRefresh={async () => {
                   await Promise.all([fetchBookingRequests(), fetchBookings()]);
                 }}
-                onNavigateToBookings={() => handleSelectTab('bookings')}
+                onNavigateToBookings={(q) => handleNavigateToBookingsFiltered('ALL', q || '')}
                 onOpenLetter={(b) => {
                   setSelectedLetterBooking(b);
                   setIsLetterModalOpen(true);

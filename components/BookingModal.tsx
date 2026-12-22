@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Booking, BookingStatus } from '@/lib/types';
 import { SUITS, REFERENCES, MEAL_STATUSES } from '@/lib/constants';
-import { formatToISODate, getDatesInRange, getStayDates, calculateStayNights, formatToDisplayDate } from '@/lib/dateUtils';
+import { formatToISODate, getTodayIST, getStayDates, calculateStayNights, formatToDisplayDate } from '@/lib/dateUtils';
 import {
   generateBookingRef,
   generateDispatchNumber,
@@ -13,8 +13,10 @@ import {
   formatMinutesToTime,
   calculateStayHours,
   getCurrentFormattedTime,
+  splitGuestNameHonorific,
+  isMaintenanceBooking,
 } from '@/lib/bookingUtils';
-import { X, Calendar, User, Phone, Tag, Utensils, AlertTriangle, CheckCircle2, Hash, Clock, Wrench, Lock, Timer, IndianRupee, History } from 'lucide-react';
+import { X, Calendar, User, Phone, Tag, Utensils, AlertTriangle, CheckCircle2, Clock, Wrench, Lock, Timer, IndianRupee, History } from 'lucide-react';
 import { useLanguage } from '@/lib/languageContext';
 import { logActivity } from '@/lib/auditLog';
 
@@ -36,7 +38,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   initialSuit,
 }) => {
   const { language, t } = useLanguage();
-  const today = formatToISODate(new Date());
+  const today = getTodayIST();
 
   const [nameHonorific, setNameHonorific] = useState('श्री');
   const [guestName, setGuestName] = useState('');
@@ -114,7 +116,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setStayType('STANDARD');
     setHourlyHours(4);
     setHourlyRate('');
-    const baseDate = initialDate || formatToISODate(new Date());
+    const baseDate = initialDate || getTodayIST();
     setCheckInDate(baseDate);
     const d = new Date(baseDate + (baseDate.length === 10 ? 'T00:00:00' : ''));
     let cout = baseDate;
@@ -163,13 +165,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !submitting) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, submitting]);
 
   const bookingDates = stayType === 'HOURLY' ? [checkInDate] : getStayDates(checkInDate, checkOutDate);
   const totalDays = stayType === 'HOURLY' ? 1 : calculateStayNights(checkInDate, checkOutDate);
@@ -293,6 +295,18 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       }
       if (hourlyHours <= 0) {
         alert(language === 'hi' ? 'कृपया न्यूनतम 1 घंटे की अवधि चुनें।' : 'Please select a duration of at least 1 hour.');
+        return;
+      }
+    }
+
+    if (reference === 'OTHER' && !otherReferenceName.trim()) {
+      alert(language === 'hi' ? 'कृपया अन्य संदर्भ / अधिकारी का नाम दर्ज करें।' : 'Please enter officer / reference name for OTHER.');
+      return;
+    }
+
+    if (stayType === 'HOURLY') {
+      if (parseTimeToMinutes(checkInTime) === null || parseTimeToMinutes(checkOutTime) === null) {
+        alert(language === 'hi' ? 'कृपया मान्य समय प्रारूप दर्ज करें (उदा० 10:00 AM - 02:00 PM)।' : 'Please enter valid times (e.g. 10:00 AM).');
         return;
       }
     }
@@ -434,16 +448,43 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     return status;
   };
 
+  const repeatGuestSuggestions = React.useMemo(() => {
+    const qName = guestName.trim().toLowerCase();
+    const qMob = mobileNumber.replace(/\D/g, '');
+    if (isMaintenance || (qName.length < 3 && qMob.length < 5)) return [];
+    const seen = new Map<string, { guest_name: string; mobile_number: string; reference: string }>();
+    for (const b of existingBookings) {
+      if (isMaintenanceBooking(b) || !b.guest_name || !b.mobile_number) continue;
+      const mob = b.mobile_number.replace(/\D/g, '').slice(-10);
+      if (mob.length !== 10) continue;
+      const nameMatch = qName.length >= 3 && b.guest_name.toLowerCase().includes(qName);
+      const mobMatch = qMob.length >= 5 && mob.includes(qMob);
+      if (!nameMatch && !mobMatch) continue;
+      const key = `${mob}:${b.guest_name.trim().toLowerCase()}`;
+      if (!seen.has(key)) {
+        seen.set(key, {
+          guest_name: b.guest_name.trim(),
+          mobile_number: mob,
+          reference: b.reference || 'SSP SIR',
+        });
+      }
+      if (seen.size >= 4) break;
+    }
+    return Array.from(seen.values());
+  }, [existingBookings, guestName, mobileNumber, isMaintenance]);
+
   if (!isOpen) return null;
 
   return (
     <div 
-      onClick={onClose}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
       className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         
         {/* Header with Reference and Dispatch */}
@@ -486,14 +527,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 <select
                   value={nameHonorific}
                   onChange={(e) => setNameHonorific(e.target.value)}
-                  className="w-24 px-2 py-2 text-sm rounded-lg border border-slate-300 bg-slate-50 font-bold text-slate-800 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition shrink-0 cursor-pointer"
+                  className="w-24 px-2 py-2 text-base sm:text-sm rounded-lg border border-slate-300 bg-slate-50 font-bold text-slate-800 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition shrink-0 cursor-pointer"
                   title={language === 'hi' ? 'उपाधि / शीर्षक चुनें' : 'Select title'}
                 >
                   <option value="श्री">श्री</option>
                   <option value="श्रीमती">श्रीमती</option>
                   <option value="सुश्री">सुश्री</option>
                   <option value="डॉ०">डॉ०</option>
-                  <option value="">(कोई नहीं)</option>
+                  <option value="">{language === 'hi' ? '(कोई नहीं)' : '(None)'}</option>
                 </select>
                 <input
                   type="text"
@@ -501,7 +542,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder={language === 'hi' ? 'अतिथि का नाम दर्ज करें' : 'Enter guest name'}
-                  className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
+                  className="flex-1 min-w-0 px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
                 />
               </div>
             </div>
@@ -519,10 +560,40 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 value={mobileNumber}
                 onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder={language === 'hi' ? '10 अंकों का मोबाइल नंबर' : '10 digit mobile number'}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition font-mono"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition font-mono"
               />
             </div>
           </div>
+
+          {repeatGuestSuggestions.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[11px] font-bold text-blue-900 mr-1">
+                {language === 'hi' ? 'पूर्व अतिथि सुझाव:' : 'Previous Guest:'}
+              </span>
+              {repeatGuestSuggestions.map((sg) => (
+                <button
+                  key={`${sg.mobile_number}-${sg.guest_name}`}
+                  type="button"
+                  onClick={() => {
+                    const { title, cleanName } = splitGuestNameHonorific(sg.guest_name);
+                    setNameHonorific(title);
+                    setGuestName(cleanName || sg.guest_name);
+                    setMobileNumber(sg.mobile_number);
+                    if (REFERENCES.includes(sg.reference)) {
+                      setReference(sg.reference);
+                      setOtherReferenceName('');
+                    } else {
+                      setReference('OTHER');
+                      setOtherReferenceName(sg.reference);
+                    }
+                  }}
+                  className="px-2 py-1 rounded-lg bg-white hover:bg-blue-100 text-blue-900 border border-blue-200 text-[11px] font-semibold transition cursor-pointer"
+                >
+                  {sg.guest_name} • {sg.mobile_number}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -536,7 +607,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   setReference(e.target.value);
                   if (e.target.value !== 'OTHER') setOtherReferenceName('');
                 }}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
               >
                 {REFERENCES.map((ref) => (
                   <option key={ref} value={ref}>
@@ -547,10 +618,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               {reference === 'OTHER' && (
                 <input
                   type="text"
+                  required
                   value={otherReferenceName}
                   onChange={(e) => setOtherReferenceName(e.target.value)}
                   placeholder={language === 'hi' ? 'अधिकारी का नाम लिखें...' : 'Enter officer name...'}
-                  className="w-full mt-2 px-3.5 py-2 text-sm rounded-lg border border-amber-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-amber-50"
+                  className="w-full mt-2 px-3.5 py-2 text-base sm:text-sm rounded-lg border border-amber-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-amber-50"
                 />
               )}
             </div>
@@ -563,7 +635,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <select
                 value={mealStatus}
                 onChange={(e) => setMealStatus(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
               >
                 {MEAL_STATUSES.map((status) => (
                   <option key={status} value={status}>
@@ -837,10 +909,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-xs font-semibold text-slate-700">
-                {language === 'hi' ? 'कमरा आवंटन (सूट चुनें):' : 'Select Room(s) to Allocate:'}
+                {language === 'hi' ? 'कमरा आवंटन (सुइट चुनें):' : 'Select Room(s) to Allocate:'}
               </label>
               <span className="text-[11px] text-slate-500 font-medium">
-                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
+                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सुइट चयनित' : 'suites selected'}
               </span>
             </div>
 
@@ -1078,13 +1150,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   if (checked) {
                     setGuestName(language === 'hi' ? 'कमरा मरम्मत / ब्लॉक' : 'Room Maintenance / Block');
                     setMobileNumber('8317041684');
-                    setReference('MAINTENANCE');
+                    setReference('OTHER');
+                    setOtherReferenceName('MAINTENANCE');
                     setMealStatus('NOT REQUIRED');
                     setManualAmount('0');
                   } else {
                     setGuestName('');
                     setMobileNumber('');
                     setReference('SSP SIR');
+                    setOtherReferenceName('');
                     setMealStatus('PAID');
                     setManualAmount('');
                   }
@@ -1114,7 +1188,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
 
           {/* Fixed Footer */}
-          <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 shrink-0">
+          <div className="px-5 py-3 pb-safe bg-slate-50 border-t border-slate-200 shrink-0">
             {/* Validation Status Message */}
             <div className="mb-2">
               {conflicts.length > 0 ? (

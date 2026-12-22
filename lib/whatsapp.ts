@@ -61,7 +61,7 @@ export function generateWhatsAppMessage(details: LetterDetails): string {
 ${formattedGuest}
 मो0न0- ${details.mobile_number || '___________'}
 
-${dispLine}${refLine}विषय: पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) में सूट आरक्षित किये जाने की पुष्टि के संबंध में।
+${dispLine}${refLine}विषय: पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) में सुइट आरक्षित किये जाने की पुष्टि के संबंध में।
 
 महोदय,
   अवगत कराना है कि पुलिस ऑफिसर्स गेस्ट हाउस में ${datePhrase} आपके प्रवास हेतु ${roomCount} रूम ${reserveVerb}।
@@ -70,7 +70,7 @@ ${dispLine}${refLine}विषय: पुलिस ऑफिसर्स गे�
 - गेस्ट का नाम: ${formattedGuest}
 - कब से कब तक: ${dateRangeDisplay}
 ${timeLine}- रूम की संख्या: ${roomCount}
-- सूट नम्बर: ${suitsList}
+- सुइट नम्बर: ${suitsList}
 ${durationLine}- भोजन व्यवस्था: ${mealDisplay}
 ${rentLine}
 संपर्क सूत्र ऑफिसर्स गेस्ट हाउस- ${details.contact_person || 'उ0नि0 यदुनाथ मो0न0-8317041684'}

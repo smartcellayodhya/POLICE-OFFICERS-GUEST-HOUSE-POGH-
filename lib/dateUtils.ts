@@ -67,7 +67,53 @@ export function formatToISODate(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function extractDateOnly(dateStr: string): string {
+/**
+ * Returns YYYY-MM-DD in Asia/Kolkata (IST) regardless of host/server timezone (UTC on Vercel).
+ */
+export function getTodayIST(): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback below
+  }
+  return formatToISODate(new Date());
+}
+
+export function getCurrentYearIST(): number {
+  return Number(getTodayIST().slice(0, 4)) || new Date().getFullYear();
+}
+
+export function getCurrentMonthKeyIST(): string {
+  return getTodayIST().slice(0, 7);
+}
+
+export function getLastMonthKeyIST(): string {
+  const [yrStr, moStr] = getCurrentMonthKeyIST().split('-');
+  const yr = Number(yrStr);
+  const mo = Number(moStr);
+  if (!yr || !mo) return getCurrentMonthKeyIST();
+  const lastMonthDate = new Date(yr, mo - 2, 1);
+  return `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function shiftISODate(dateStr: string, deltaDays: number): string {
+  const iso = extractDateOnly(dateStr);
+  const d = new Date(iso + 'T00:00:00');
+  if (isNaN(d.getTime())) return iso;
+  d.setDate(d.getDate() + deltaDays);
+  return formatToISODate(d);
+}
+
+export function extractDateOnly(dateStr: string): string {
   return String(dateStr || '').trim().slice(0, 10);
 }
 

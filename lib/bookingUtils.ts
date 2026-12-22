@@ -1,6 +1,16 @@
 import { Booking, SuitKey } from './types';
 import { SUITS } from './constants';
-import { formatToISODate } from './dateUtils';
+import { getTodayIST, getCurrentYearIST, shiftISODate } from './dateUtils';
+
+export function isExemptRentMode(mode?: string): boolean {
+  const m = (mode || '').trim().toUpperCase();
+  return ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY', 'AS PER APPLICABLE', 'AS_PER_APPLICABLE'].includes(m);
+}
+
+export function isMaintenanceBooking(b?: Booking | null): boolean {
+  if (!b) return false;
+  return (b.status || '').toUpperCase() === 'MAINTENANCE' || !!b.is_maintenance;
+}
 
 /**
  * Splits a full raw name into { title, cleanName } using common honorifics.
@@ -30,7 +40,7 @@ export function formatGuestDisplayName(rawName: string): string {
 
 // Generate unique sequential reference number e.g. POGH-2026-003
 export function generateBookingRef(existingBookings: Booking[] = []): string {
-  const currentYear = new Date().getFullYear();
+  const currentYear = getCurrentYearIST();
   let maxNum = 0;
 
   (existingBookings || []).forEach((b) => {
@@ -468,10 +478,46 @@ export function getAllocatedSuiteNames(b: Booking): string[] {
 }
 
 /**
+ * Preserves immutable booking metadata when non-admin roles (e.g. operator) update collection/status.
+ */
+export function sanitizeOperatorNotesUpdate(
+  existingNotes: string | undefined,
+  incomingNotes: string | undefined
+): string {
+  if (incomingNotes === undefined) return existingNotes || '';
+  const prevMeta = parseRawMetaJson(existingNotes) || {};
+  const nextMeta = parseRawMetaJson(incomingNotes) || {};
+  const cleanText = stripMetaTags(incomingNotes);
+
+  const mergedMeta: Record<string, any> = {
+    ...nextMeta,
+  };
+  // Preserve immutable identity, room allocation & stay-type keys from DB
+  const lockedKeys = ['group_id', 'groupId', 'dispatch_no', 'dispatchNo', 'booking_type', 'stay_hours', 'hourly_rate', 'suit_5', 'suit5'];
+  lockedKeys.forEach((key) => {
+    if (prevMeta[key] !== undefined) {
+      mergedMeta[key] = prevMeta[key];
+    } else {
+      delete mergedMeta[key];
+    }
+  });
+
+  if (Object.keys(mergedMeta).length === 0) return cleanText;
+  const tag = `[META:${JSON.stringify(mergedMeta)}]`;
+  return cleanText ? `${cleanText} ${tag}` : tag;
+}
+
+/**
  * Calculates the exact rent of a booking according to POGH rules and meta rates.
  */
 export function calculateBookingRent(b: Booking): number {
-  if (b.status === 'CANCELLED') return 0;
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) return 0;
+
+  const meta = parseBookingMeta(b.notes);
+  const effectiveRentMode = meta.rentPaymentMode || b.payment_mode || meta.paymentMode;
+  if (isExemptRentMode(effectiveRentMode)) {
+    return 0;
+  }
 
   const roomsCount =
     SUITS.reduce((acc, s) => acc + (getBookingSuiteAmount(b, s.id) > 0 ? 1 : 0), 0) || 1;
@@ -515,14 +561,14 @@ export function getBookingSuitsList(b: Booking): string[] {
   const suits: string[] = [];
   SUITS.forEach((s, idx) => {
     if (getBookingSuiteAmount(b, s.id) > 0) {
-      suits.push(`सूट ${idx + 1}`);
+      suits.push(`सुइट ${idx + 1}`);
     }
   });
-  return suits.length > 0 ? suits : ['सूट 1'];
+  return suits.length > 0 ? suits : ['सुइट 1'];
 }
 
 export function calculateBookingFoodAmount(b: Booking): number {
-  if (b.status === 'CANCELLED') return 0;
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) return 0;
   const dbVal = b.food_amount !== undefined && b.food_amount !== null ? Number(b.food_amount) : undefined;
   const noteVal = extractFoodAmountFromNotes(b.notes);
   if (dbVal !== undefined && dbVal > 0) return dbVal;
@@ -531,14 +577,14 @@ export function calculateBookingFoodAmount(b: Booking): number {
 }
 
 export function calculateBookingTotalCollection(b: Booking): number {
-  if (b.status === 'CANCELLED') return 0;
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) return 0;
   const rent = calculateBookingRent(b);
   const food = calculateBookingFoodAmount(b);
   return rent + food;
 }
 
 export function calculateBookingExpenditure(b: Booking): number {
-  if (b.status === 'CANCELLED') return 0;
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) return 0;
   const dbVal = b.expenditure !== undefined && b.expenditure !== null ? Number(b.expenditure) : undefined;
   const noteVal = extractExpenditureFromNotes(b.notes);
   if (dbVal !== undefined && dbVal > 0) return dbVal;
@@ -552,7 +598,7 @@ export function calculateBookingExpenditure(b: Booking): number {
  * the net revenue is NEVER shown as negative (returns 0).
  */
 export function calculateBookingNetCollection(b: Booking): number {
-  if (b.status === 'CANCELLED') return 0;
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) return 0;
   const rent = calculateBookingRent(b);
   const food = calculateBookingFoodAmount(b);
   const exp = calculateBookingExpenditure(b);
@@ -590,7 +636,7 @@ export function isBookingOccupyingDate(b: Booking, targetDate: string): boolean 
 
   const target = String(targetDate || '').trim().slice(0, 10);
   const bDate = String(b.booking_date || '').trim().slice(0, 10);
-  const today = formatToISODate(new Date());
+  const today = getTodayIST();
 
   // If a booking has checked out, it frees the room immediately for today and all future dates
   if (status === 'CHECKED_OUT' && target >= today) {
@@ -627,7 +673,7 @@ export interface SuitConflictResult {
 /**
  * Checks whether a suit is already booked on any date of a stay dates array.
  * Optionally excludes a set of booking IDs (e.g. current booking group being edited).
- * Supports intelligent time-slot checking when target stay is hourly.
+ * Supports intelligent time-slot checking including midnight-crossing hourly bookings.
  */
 export function findConflictingBooking(
   existingBookings: Booking[],
@@ -642,47 +688,58 @@ export function findConflictingBooking(
     return { isBooked: false };
   }
 
-  // Also check next calendar date if hourly slot crosses midnight (e.g., 10 PM -> 2 AM)
+  // Check if candidate crosses midnight on single-day hourly stay (e.g. 10 PM -> 2 AM)
   const effectiveDates = [...stayDates];
+  let candidateCrossesMidnight = false;
   if (targetIsHourly && stayDates.length === 1 && targetCheckInTime && targetCheckOutTime) {
     const sMin = parseTimeToMinutes(targetCheckInTime);
     const eMin = parseTimeToMinutes(targetCheckOutTime);
     if (sMin !== null && eMin !== null && eMin <= sMin) {
-      const nextD = new Date(stayDates[0] + 'T00:00:00');
-      if (!isNaN(nextD.getTime())) {
-        nextD.setDate(nextD.getDate() + 1);
-        effectiveDates.push(formatToISODate(nextD));
+      candidateCrossesMidnight = true;
+      const nextDate = shiftISODate(stayDates[0], 1);
+      if (nextDate && !effectiveDates.includes(nextDate)) {
+        effectiveDates.push(nextDate);
       }
     }
   }
 
-  for (const dateStr of effectiveDates) {
-    for (const b of existingBookings) {
-      if (excludeBookingIds && excludeBookingIds.has(b.id)) {
-        continue;
-      }
-      const status = (b.status || '').toUpperCase();
-      if (status === 'CANCELLED') {
-        continue;
-      }
-      if (!isSuitAllocatedInBooking(b, suitId)) {
-        continue;
-      }
-      if (isBookingOccupyingDate(b, dateStr)) {
-        const isMaint = status === 'MAINTENANCE' || !!b.is_maintenance;
-        const existingIsHourly = isHourlyBooking(b);
+  const todayIST = getTodayIST();
 
-        // If both the candidate and existing bookings are hourly on this single date:
+  // Check each day in candidate stay range
+  for (let idx = 0; idx < effectiveDates.length; idx++) {
+    const dateStr = effectiveDates[idx];
+    const isCandidateNextDaySpillover = candidateCrossesMidnight && idx === effectiveDates.length - 1;
+
+    for (const b of existingBookings) {
+      if (excludeBookingIds && excludeBookingIds.has(b.id)) continue;
+      const status = (b.status || '').toUpperCase();
+      if (status === 'CANCELLED') continue;
+      if (!isSuitAllocatedInBooking(b, suitId)) continue;
+
+      const isMaint = status === 'MAINTENANCE' || !!b.is_maintenance;
+      const existingIsHourly = isHourlyBooking(b);
+
+      if (isBookingOccupyingDate(b, dateStr)) {
         if (targetIsHourly && existingIsHourly && stayDates.length === 1) {
           const bCin = b.check_in_time || '12:00 PM';
           const bCout = b.check_out_time || '12:00 PM';
-          const tCin = targetCheckInTime || '12:00 PM';
-          const tCout = targetCheckOutTime || '12:00 PM';
-
-          const overlaps = doTimeSlotsOverlap(tCin, tCout, bCin, bCout);
-          if (!overlaps) {
-            // Separate time slot on the same day -> no conflict!
-            continue;
+          if (isCandidateNextDaySpillover) {
+            // Candidate runs 00:00 -> tCoutMin on next day; check against next-day hourly slot
+            const tOutMin = parseTimeToMinutes(targetCheckOutTime);
+            const bInMin = parseTimeToMinutes(bCin);
+            const bOutMin = parseTimeToMinutes(bCout);
+            if (tOutMin !== null && bInMin !== null && bOutMin !== null) {
+              const bEnd = bOutMin <= bInMin ? bOutMin + 1440 : bOutMin;
+              if (!(Math.max(0, bInMin) < Math.min(tOutMin, bEnd))) {
+                continue;
+              }
+            }
+          } else {
+            const tCin = targetCheckInTime || '12:00 PM';
+            const tCout = targetCheckOutTime || '12:00 PM';
+            if (!doTimeSlotsOverlap(tCin, tCout, bCin, bCout)) {
+              continue;
+            }
           }
           return {
             isBooked: true,
@@ -702,6 +759,60 @@ export function findConflictingBooking(
           guestName: b.guest_name,
           isMaintenance: isMaint,
         };
+      }
+    }
+
+    // Reverse check: did yesterday have an overnight hourly booking (e.g., 10 PM -> 2 AM) spilling into dateStr?
+    if (!isCandidateNextDaySpillover) {
+      const prevDate = shiftISODate(dateStr, -1);
+      for (const b of existingBookings) {
+        if (excludeBookingIds && excludeBookingIds.has(b.id)) continue;
+        const status = (b.status || '').toUpperCase();
+        if (status === 'CANCELLED') continue;
+        if (status === 'CHECKED_OUT' && dateStr >= todayIST) continue;
+        if (!isSuitAllocatedInBooking(b, suitId)) continue;
+        if (!isHourlyBooking(b)) continue;
+        if (!isBookingOccupyingDate(b, prevDate)) continue;
+
+        const bInMin = parseTimeToMinutes(b.check_in_time);
+        const bOutMin = parseTimeToMinutes(b.check_out_time);
+        if (bInMin === null || bOutMin === null || bOutMin > bInMin) continue; // Only check midnight-crossing slots
+
+        // Prior-day slot covers [0, bOutMin] on dateStr
+        if (!targetIsHourly || stayDates.length > 1) {
+          return {
+            isBooked: true,
+            booking: b,
+            conflictingDate: prevDate,
+            conflictingTime: `${b.check_in_time} - ${b.check_out_time} (+1d)`,
+            guestName: b.guest_name,
+            isMaintenance: status === 'MAINTENANCE' || !!b.is_maintenance,
+          };
+        }
+
+        const tInMin = parseTimeToMinutes(targetCheckInTime || '12:00 PM');
+        const tOutMin = parseTimeToMinutes(targetCheckOutTime || '12:00 PM');
+        if (tInMin === null || tOutMin === null) {
+          return {
+            isBooked: true,
+            booking: b,
+            conflictingDate: prevDate,
+            conflictingTime: `${b.check_in_time} - ${b.check_out_time}`,
+            guestName: b.guest_name,
+            isMaintenance: status === 'MAINTENANCE' || !!b.is_maintenance,
+          };
+        }
+        const tEnd = tOutMin <= tInMin ? tOutMin + 1440 : tOutMin;
+        if (Math.max(0, tInMin) < Math.min(bOutMin, tEnd)) {
+          return {
+            isBooked: true,
+            booking: b,
+            conflictingDate: prevDate,
+            conflictingTime: `${b.check_in_time} - ${b.check_out_time} (+1d)`,
+            guestName: b.guest_name,
+            isMaintenance: status === 'MAINTENANCE' || !!b.is_maintenance,
+          };
+        }
       }
     }
   }
@@ -755,11 +866,21 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
   bankAmount: number;
   cashAmount: number;
 } {
+  if (!b || b.status === 'CANCELLED' || isMaintenanceBooking(b)) {
+    return {
+      bankRent: 0,
+      cashRent: 0,
+      bankFood: 0,
+      cashFood: 0,
+      bankExp: 0,
+      cashExp: 0,
+      bankAmount: 0,
+      cashAmount: 0,
+    };
+  }
   const rent = calculateBookingRent(b);
   const food = isPrimary ? calculateBookingFoodAmount(b) : 0;
   const exp = isPrimary ? calculateBookingExpenditure(b) : 0;
-  const gross = rent + food;
-  const net = gross <= 0 ? 0 : Math.max(0, gross - exp);
 
   const meta = parseBookingMeta(b.notes);
   const rawMode = (meta.paymentMode || b.payment_mode || extractPaymentModeFromNotes(b.notes) || 'CASH').toUpperCase();
@@ -772,7 +893,7 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
 
     let bRent = 0;
     let cRent = 0;
-    if (['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY', 'AS_PER_APPLICABLE'].includes(rentMode)) {
+    if (isExemptRentMode(rentMode)) {
       bRent = 0;
       cRent = 0;
     } else if (isBankPaymentMode(rentMode)) {
@@ -902,7 +1023,7 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
   }
 
   // Exempt / VIP / Govt room rent (still preserve paid food charges if any)
-  if (['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY', 'AS_PER_APPLICABLE'].includes(rawMode)) {
+  if (isExemptRentMode(rawMode)) {
     const cFood = isPrimary ? food : 0;
     const cExp = isPrimary ? exp : 0;
     return {
@@ -913,7 +1034,7 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
       bankExp: 0,
       cashExp: cExp,
       bankAmount: 0,
-      cashAmount: isPrimary ? (cFood > 0 ? Math.max(0, cFood - cExp) : 0) : 0,
+      cashAmount: isPrimary ? cFood - cExp : 0,
     };
   }
 
@@ -925,7 +1046,7 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
       cashFood: 0,
       bankExp: exp,
       cashExp: 0,
-      bankAmount: net,
+      bankAmount: rent + food - exp,
       cashAmount: 0,
     };
   }
@@ -939,11 +1060,22 @@ export function getBookingPaymentSplit(b: Booking, isPrimary: boolean = true): {
     bankExp: 0,
     cashExp: exp,
     bankAmount: 0,
-    cashAmount: net,
+    cashAmount: rent + food - exp,
   };
 }
 
 export function getCurrentFormattedTime(): string {
+  try {
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date());
+    if (formatted) return formatted.toUpperCase();
+  } catch {
+    // Fallback below
+  }
   const d = new Date();
   let hours = d.getHours();
   const minutes = d.getMinutes();

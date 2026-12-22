@@ -1,5 +1,6 @@
 import { BookingRequest, Booking } from './types';
 import { getAuthToken } from './auth';
+import { getTodayIST } from './dateUtils';
 
 const REQUESTS_CACHE_KEY = 'pogh_booking_requests_cache';
 
@@ -23,9 +24,9 @@ export function saveLocalBookingRequests(requests: BookingRequest[]): void {
 }
 
 export function generateRequestNumber(): string {
-  const now = new Date();
-  const yr = now.getFullYear();
-  const mo = String(now.getMonth() + 1).padStart(2, '0');
+  const todayIST = getTodayIST();
+  const yr = todayIST.slice(0, 4);
+  const mo = todayIST.slice(5, 7);
   const rand = Math.floor(1000 + Math.random() * 9000);
   return `POGH-REQ-${yr}${mo}-${rand}`;
 }
@@ -50,20 +51,20 @@ export async function apiFetchBookingRequests(): Promise<{
   requests?: BookingRequest[];
   error?: string;
   warning?: string;
+  unauthorized?: boolean;
 }> {
   try {
     const res = await fetch('/api/booking-requests', {
       method: 'GET',
       headers: getHeaders(),
     });
+    if (res.status === 401) {
+      return { success: false, unauthorized: true, error: 'Unauthorized' };
+    }
     const data = await res.json();
     if (data.success && Array.isArray(data.requests)) {
-      const local = getLocalBookingRequests();
-      const serverNumbers = new Set(data.requests.map((r: BookingRequest) => r.request_number || r.id));
-      const localOnly = local.filter((l) => !serverNumbers.has(l.request_number || l.id));
-      const merged = [...data.requests, ...localOnly];
-      saveLocalBookingRequests(merged);
-      return { success: true, requests: merged, warning: data.warning };
+      saveLocalBookingRequests(data.requests);
+      return { success: true, requests: data.requests, warning: data.warning };
     }
     const cached = getLocalBookingRequests();
     if (cached.length > 0) {
@@ -139,6 +140,8 @@ export async function apiApproveBookingRequest(params: {
   dispatchNo?: string;
   mealStatus?: string;
   notes?: string;
+  stayHours?: number;
+  hourlyRate?: number;
 }): Promise<{
   success: boolean;
   approvedBooking?: Booking;

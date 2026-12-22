@@ -26,7 +26,7 @@ import {
   getMaxSuiteRate,
   mergeSuiteMetaInNotes,
 } from '@/lib/bookingUtils';
-import { formatToDisplayDate, calculateStayNights, getStayDates, formatToISODate } from '@/lib/dateUtils';
+import { formatToDisplayDate, calculateStayNights, getStayDates, formatToISODate, getTodayIST } from '@/lib/dateUtils';
 import {
   X,
   User,
@@ -121,8 +121,14 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
 
   const [originalCheckOutDate, setOriginalCheckOutDate] = useState('');
 
+  const prevIsOpenRef = React.useRef<boolean>(false);
+  const initializedBookingIdRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (booking && isOpen) {
+    const justOpened = isOpen && (!prevIsOpenRef.current || initializedBookingIdRef.current !== (booking?.id || null));
+    prevIsOpenRef.current = isOpen;
+    if (booking && justOpened) {
+      initializedBookingIdRef.current = booking.id;
       const { title, cleanName } = splitGuestNameHonorific(booking.guest_name || '');
       const isMaint = booking.status === 'MAINTENANCE' || !!booking.is_maintenance;
       setNameHonorific(isMaint ? title : title || '');
@@ -138,15 +144,15 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       }
       setCheckInTime(booking.check_in_time || '12:00 PM');
       setCheckOutTime(booking.check_out_time || '12:00 PM');
-      
+
       const isHr = isHourlyBooking(booking);
       setStayType(isHr ? 'HOURLY' : 'STANDARD');
       const sHours = extractStayHoursFromNotes(booking.notes) || booking.stay_hours || calculateStayHours(booking.check_in_time, booking.check_out_time);
       setHourlyHours(sHours > 0 ? sHours : 4);
       const hrRate = extractHourlyRateFromNotes(booking.notes) || booking.hourly_rate;
       const noteRate = extractRatePerRoomFromNotes(booking.notes);
-      // Avoid dual-filling both hourlyRate & manualAmount when flat override exists
-      setHourlyRate(hrRate && noteRate === 0 ? String(hrRate) : '');
+      // Preserve hourlyRate cleanly even when noteRate equals total hourly charge
+      setHourlyRate(hrRate ? String(hrRate) : '');
 
       const sortedRelDates = relatedBookings.map((b) => b.booking_date).filter(Boolean).sort();
       const noteCin = extractCheckInDateFromNotes(booking.notes);
@@ -173,25 +179,33 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       });
 
       const suitRate = getMaxSuiteRate(booking);
-      const activeRate = noteRate > 0 ? noteRate : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
-      setManualAmount(!hrRate || noteRate > 0 ? (activeRate > 0 ? String(activeRate) : '') : '');
+      const allocatedPaid = SUITS.map((s) => Number(booking[s.id] || 0)).filter((v) => v > 1);
+      const hasMixedRates = allocatedPaid.length > 1 && new Set(allocatedPaid).size > 1;
+      const activeRate = noteRate > 0
+        ? noteRate
+        : hasMixedRates && Number(booking.total_amount) > 0
+        ? Math.round(Number(booking.total_amount) / allocatedPaid.length)
+        : (suitRate > 1 ? suitRate : Number(booking.total_amount) || 0);
+      setManualAmount(!hrRate ? (activeRate > 0 ? String(activeRate) : '') : '');
 
       setMealStatus(booking.meal_type_status || 'PAID');
       setStatus(booking.status || 'CONFIRMED');
-      // Clean notes so metadata JSON tag is hidden from user
       setNotes(cleanNotesText(booking.notes));
       setApplyToAll(relatedBookings.length > 1);
     }
-  }, [isOpen, booking?.id, relatedBookings]);
+    if (!isOpen) {
+      initializedBookingIdRef.current = null;
+    }
+  }, [isOpen, booking, relatedBookings]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !submitting) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, submitting]);
 
   const stayDates = stayType === 'HOURLY' ? [checkInDate] : getStayDates(checkInDate, checkOutDate);
   const currentGroupIds = React.useMemo(() => {
@@ -311,9 +325,14 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
       alert(language === 'hi' ? 'कृपया 10 अंकों का वैध मोबाइल नंबर दर्ज करें।' : 'Please enter a valid 10-digit mobile number.');
       return;
     }
+    if (reference === 'OTHER' && !otherReferenceName.trim()) {
+      alert(language === 'hi' ? 'कृपया अन्य संदर्भ / अधिकारी का नाम दर्ज करें।' : 'Please enter officer / reference name for OTHER.');
+      return;
+    }
+
     const hasAnySuit = Object.values(selectedSuits).some(Boolean);
     if (!hasAnySuit) {
-      alert(language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें।' : 'Please select at least one suite.');
+      alert(language === 'hi' ? 'कृपया कम से कम एक सुइट अवश्य चुनें।' : 'Please select at least one suite.');
       return;
     }
 
@@ -325,6 +344,10 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
     } else {
       if (checkOutDate < checkInDate) {
         alert(language === 'hi' ? 'प्रस्थान तिथि आगमन तिथि से पूर्व की नहीं हो सकती।' : 'Check-out date cannot be before check-in date.');
+        return;
+      }
+      if (parseTimeToMinutes(checkInTime) === null || parseTimeToMinutes(checkOutTime) === null) {
+        alert(language === 'hi' ? 'कृपया मान्य समय प्रारूप दर्ज करें (उदा० 10:00 AM - 02:00 PM)।' : 'Please enter valid time format (e.g. 10:00 AM).');
         return;
       }
       if (checkInDate === checkOutDate && checkInTime.trim() === checkOutTime.trim()) {
@@ -378,7 +401,13 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
 
       const suit5Rent = selectedSuits.suit_5 ? (perRoomRent > 0 ? perRoomRent : 1) : 0;
 
-      // Re-encode metadata safely so group_id, dispatch_no, checkInDate, checkOutDate, ratePerRoom & collections are NEVER lost
+      // If admin explicitly enters room rent > 0 while prior rent mode was GOVT/exempt, clear stale exempt mode so net cash/bank calculates properly
+      const resolvedRentPaymentMode =
+        perRoomRent > 0 && existingMeta.rentPaymentMode && ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(existingMeta.rentPaymentMode.toUpperCase())
+          ? 'CASH'
+          : existingMeta.rentPaymentMode;
+
+      // Re-encode metadata safely so group_id, dispatch_no, dates, & collections are preserved
       const finalNotes = (bookingRef || dispatchNo)
         ? encodeNotesWithMeta(
             notes.trim(),
@@ -393,13 +422,13 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
             safeCollectionNote,
             safeExpenditure,
             stayType,
-            stayType === 'HOURLY' ? hourlyHours : undefined,
-            stayType === 'HOURLY' && hrRate > 0 ? hrRate : undefined,
+            stayType === 'HOURLY' ? hourlyHours : 0,
+            stayType === 'HOURLY' && hrRate > 0 ? hrRate : 0,
             checkInTime.trim(),
             checkOutTime.trim(),
             existingMeta.bankAmount,
             existingMeta.cashAmount,
-            existingMeta.rentPaymentMode,
+            resolvedRentPaymentMode,
             existingMeta.foodPaymentMode,
             existingMeta.expPaymentMode,
             suit5Rent
@@ -413,8 +442,9 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         check_in_time: checkInTime.trim(),
         check_out_time: checkOutTime.trim(),
         booking_type: stayType,
-        stay_hours: stayType === 'HOURLY' ? hourlyHours : undefined,
-        hourly_rate: stayType === 'HOURLY' && hrRate > 0 ? hrRate : undefined,
+        // Explicitly send 0 instead of undefined when STANDARD so DB columns clear previous HOURLY values
+        stay_hours: stayType === 'HOURLY' ? hourlyHours : 0,
+        hourly_rate: stayType === 'HOURLY' && hrRate > 0 ? hrRate : 0,
         suit_1: selectedSuits.suit_1 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_2: selectedSuits.suit_2 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
         suit_3: selectedSuits.suit_3 ? (perRoomRent > 0 ? perRoomRent : 1) : 0,
@@ -440,12 +470,17 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
         updatedData.booking_date = checkInDate;
       }
 
-      await onSave(updatedData, (applyToAll && relatedBookings.length > 1) || datesChangedOrExtended, stayDates);
-      
+      // Only pass syncDates when stay dates actually changed so applyToAll:false is respected by PUT API
+      await onSave(
+        updatedData,
+        (applyToAll && relatedBookings.length > 1) || datesChangedOrExtended,
+        datesChangedOrExtended ? stayDates : undefined
+      );
+
       logActivity(
         'UPDATE',
         `बुकिंग संशोधित: ${bookingRef}`,
-        `अतिथि: ${guestName}, संदर्भ: ${reference}, स्थिति: ${status}`
+        `अतिथि: ${finalGuestName}, संदर्भ: ${updatedData.reference}, स्थिति: ${status}`
       );
 
       alert(language === 'hi' ? 'बुकिंग विवरण सफलतापूर्वक संशोधित किया गया!' : 'Booking updated successfully!');
@@ -485,12 +520,14 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
 
   return (
     <div 
-      onClick={onClose}
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
       className="fixed inset-0 z-50 p-0 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[92vh] animate-in zoom-in-95 duration-150"
       >
         
         {/* Header */}
@@ -549,14 +586,14 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 <select
                   value={nameHonorific}
                   onChange={(e) => setNameHonorific(e.target.value)}
-                  className="w-24 px-2 py-2 text-sm rounded-lg border border-slate-300 bg-slate-50 font-bold text-slate-800 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition shrink-0 cursor-pointer"
+                  className="w-24 px-2 py-2 text-base sm:text-sm rounded-lg border border-slate-300 bg-slate-50 font-bold text-slate-800 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition shrink-0 cursor-pointer"
                   title={language === 'hi' ? 'उपाधि / शीर्षक चुनें' : 'Select title'}
                 >
                   <option value="श्री">श्री</option>
                   <option value="श्रीमती">श्रीमती</option>
                   <option value="सुश्री">सुश्री</option>
                   <option value="डॉ०">डॉ०</option>
-                  <option value="">(कोई नहीं)</option>
+                  <option value="">{language === 'hi' ? '(कोई नहीं)' : '(None)'}</option>
                 </select>
                 <input
                   type="text"
@@ -564,7 +601,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder={language === 'hi' ? 'अतिथि का नाम दर्ज करें' : 'Enter guest name'}
-                  className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
+                  className="flex-1 min-w-0 px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
                 />
               </div>
             </div>
@@ -582,7 +619,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 value={mobileNumber}
                 onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder={language === 'hi' ? '10 अंकों का मोबाइल नंबर' : '10 digit mobile number'}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white font-mono"
               />
             </div>
           </div>
@@ -600,7 +637,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                   setReference(e.target.value);
                   if (e.target.value !== 'OTHER') setOtherReferenceName('');
                 }}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
               >
                 {REFERENCES.map((ref) => (
                   <option key={ref} value={ref}>
@@ -611,10 +648,11 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
               {reference === 'OTHER' && (
                 <input
                   type="text"
+                  required
                   value={otherReferenceName}
                   onChange={(e) => setOtherReferenceName(e.target.value)}
                   placeholder={language === 'hi' ? 'अधिकारी का नाम लिखें...' : 'Enter officer name...'}
-                  className="w-full mt-2 px-3.5 py-2 text-sm rounded-lg border border-amber-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-amber-50"
+                  className="w-full mt-2 px-3.5 py-2 text-base sm:text-sm rounded-lg border border-amber-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-amber-50"
                 />
               )}
             </div>
@@ -627,7 +665,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
               <select
                 value={mealStatus}
                 onChange={(e) => setMealStatus(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
+                className="w-full px-3.5 py-2 text-base sm:text-sm rounded-lg border border-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition bg-white"
               >
                 {MEAL_STATUSES.map((st) => (
                   <option key={st} value={st}>
@@ -855,10 +893,10 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-xs font-semibold text-slate-700">
-                {language === 'hi' ? 'कमरा आवंटन (सूट चुनें):' : 'Select Room(s) to Allocate:'}
+                {language === 'hi' ? 'कमरा आवंटन (सुइट चुनें):' : 'Select Room(s) to Allocate:'}
               </label>
               <span className="text-[11px] text-slate-500 font-medium">
-                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सूट चयनित' : 'suites selected'}
+                {Object.values(selectedSuits).filter(Boolean).length} {language === 'hi' ? 'सुइट चयनित' : 'suites selected'}
               </span>
             </div>
 
@@ -1125,8 +1163,13 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 onClick={() => {
                   setStatus('CHECKED_OUT');
                   setCheckOutTime(getCurrentFormattedTime());
-                  const todayStr = formatToISODate(new Date());
-                  setCheckOutDate(todayStr);
+                  const todayStr = getTodayIST();
+                  // Preserve future checkInDate if booking hasn't started yet so validation never breaks
+                  if (checkInDate && todayStr < checkInDate) {
+                    setCheckOutDate(checkInDate);
+                  } else {
+                    setCheckOutDate(todayStr);
+                  }
                 }}
                 className={`py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer border ${
                   status === 'CHECKED_OUT'
@@ -1185,7 +1228,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
           </div>
 
           {/* Fixed Footer Actions */}
-          <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="px-5 py-3.5 pb-safe bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
             <div className="flex-1 min-w-0 pr-2">
               {conflicts.length > 0 ? (
                 <span className="text-xs font-bold text-rose-600 flex items-center gap-1 truncate">
@@ -1196,7 +1239,7 @@ export const EditBookingModal: React.FC<EditBookingModalProps> = ({
                 </span>
               ) : !Object.values(selectedSuits).some(Boolean) ? (
                 <span className="text-xs font-semibold text-slate-500 truncate">
-                  {language === 'hi' ? 'कृपया कम से कम एक सूट अवश्य चुनें' : 'Please select at least one suite'}
+                  {language === 'hi' ? 'कृपया कम से कम एक सुइट अवश्य चुनें' : 'Please select at least one suite'}
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 truncate">

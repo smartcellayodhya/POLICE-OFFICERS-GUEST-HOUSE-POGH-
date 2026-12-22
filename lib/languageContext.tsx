@@ -176,10 +176,11 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         localStorage.getItem('pogh_user_selected_lang') ||
         localStorage.getItem('pogh_language')
       ) as Language;
-      if (explicitSaved === 'hi' || explicitSaved === 'en') {
-        setLanguageState(explicitSaved);
-      } else {
-        setLanguageState('en');
+      const resolvedLang: Language =
+        explicitSaved === 'hi' || explicitSaved === 'en' ? explicitSaved : 'en';
+      setLanguageState(resolvedLang);
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = resolvedLang;
       }
     }
   }, []);
@@ -189,6 +190,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (typeof window !== 'undefined') {
       localStorage.setItem('pogh_user_selected_lang', lang);
       localStorage.removeItem('pogh_language');
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = lang;
+      }
     }
   };
 

@@ -3,7 +3,7 @@ import { getAuthenticatedUser } from '@/lib/serverAuth';
 
 export async function GET(req: NextRequest) {
   try {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Unauthorized or session expired' },

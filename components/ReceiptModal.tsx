@@ -9,8 +9,8 @@ import {
   extractCheckInDateFromNotes,
   extractCheckOutDateFromNotes,
   extractRatePerRoomFromNotes,
-  extractFoodAmountFromNotes,
-  extractExpenditureFromNotes,
+  calculateBookingFoodAmount,
+  calculateBookingExpenditure,
   extractPaymentModeFromNotes,
   parseBookingMeta,
   extractCollectedByFromNotes,
@@ -18,6 +18,7 @@ import {
   extractStayHoursFromNotes,
   extractHourlyRateFromNotes,
   isBankPaymentMode,
+  isExemptRentMode,
   formatGuestDisplayName,
   getAllocatedSuiteNames,
   getBookingSuiteAmount,
@@ -82,20 +83,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   if (!isOpen || !booking) return null;
 
   // Determine full date range and stay duration
-  const allGuestBookings = relatedBookings.length > 0 ? relatedBookings : [booking];
-  const sortedDates = allGuestBookings.map((b) => b.booking_date).sort();
+  const allGuestBookings = [...(relatedBookings.length > 0 ? relatedBookings : [booking])].sort((a, b) =>
+    (a.booking_date || '').localeCompare(b.booking_date || '')
+  );
+  const primaryRecord = allGuestBookings[0] || booking;
+  const sortedDates = allGuestBookings.map((b) => b.booking_date);
 
-  const isHourly = isHourlyBooking(booking);
-  const stayHours = extractStayHoursFromNotes(booking.notes) || (booking.stay_hours ? Number(booking.stay_hours) : 2);
-  const hourlyRate = extractHourlyRateFromNotes(booking.notes) || (booking.hourly_rate ? Number(booking.hourly_rate) : undefined);
+  const isHourly = isHourlyBooking(primaryRecord);
+  const stayHours = extractStayHoursFromNotes(primaryRecord.notes) || (primaryRecord.stay_hours ? Number(primaryRecord.stay_hours) : 2);
+  const hourlyRate = extractHourlyRateFromNotes(primaryRecord.notes) || (primaryRecord.hourly_rate ? Number(primaryRecord.hourly_rate) : undefined);
 
-  const notesCin = extractCheckInDateFromNotes(booking.notes);
-  const notesCout = extractCheckOutDateFromNotes(booking.notes);
+  const notesCin = extractCheckInDateFromNotes(primaryRecord.notes);
+  const notesCout = extractCheckOutDateFromNotes(primaryRecord.notes);
 
   const checkInDate = notesCin || sortedDates[0];
   let checkOutDate = notesCout || sortedDates[sortedDates.length - 1];
 
-  if (!isHourly && !notesCout && sortedDates.length >= 1) {
+  if (!isHourly && !notesCout && sortedDates.length > 1) {
     const nextDay = new Date(checkOutDate + 'T00:00:00');
     if (!isNaN(nextDay.getTime())) {
       nextDay.setDate(nextDay.getDate() + 1);
@@ -106,43 +110,53 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const dCin = new Date(checkInDate + 'T00:00:00');
   const dCout = new Date(checkOutDate + 'T00:00:00');
   const diffDays = Math.round((dCout.getTime() - dCin.getTime()) / 86400000);
-  const totalDays = isHourly ? 1 : (diffDays > 0 ? diffDays : 1);
+  const totalDays = isHourly ? 1 : Math.max(diffDays > 0 ? diffDays : 1, allGuestBookings.length);
 
   const docYear = checkInDate?.slice(0, 4) || String(new Date().getFullYear());
   const bookingRef =
-    booking.group_id ||
-    extractGroupIdFromNotes(booking.notes) ||
-    `POGH-${docYear}-${String(booking.id).slice(0, 4).toUpperCase()}`;
+    primaryRecord.group_id ||
+    extractGroupIdFromNotes(primaryRecord.notes) ||
+    `POGH-${docYear}-${String(primaryRecord.id).slice(0, 4).toUpperCase()}`;
 
   const dispatchNo =
-    booking.dispatch_no ||
-    extractDispatchNoFromNotes(booking.notes) ||
+    primaryRecord.dispatch_no ||
+    extractDispatchNoFromNotes(primaryRecord.notes) ||
     bookingRef.replace(`POGH-${docYear}-`, '') ||
     '001';
 
   const receiptNo = `RCP-${docYear}-${dispatchNo}`;
 
-  // Suites booked
-  const suitNames = getAllocatedSuiteNames(booking);
+  const suitNames = getAllocatedSuiteNames(primaryRecord);
   const suitsDisplay = suitNames.length > 0 ? suitNames.join(', ') : 'Suite 1';
   const numRooms = suitNames.length || 1;
 
-  const allocatedRates = SUITS.map((s) => getBookingSuiteAmount(booking, s.id)).filter((a) => a > 0);
+  const allocatedRates = SUITS.map((s) => getBookingSuiteAmount(primaryRecord, s.id)).filter((a) => a > 0);
   const paidSuiteRates = allocatedRates.filter((a) => a > 1);
   const hasFreeMixed = paidSuiteRates.length > 0 && allocatedRates.some((a) => a === 1);
   const isMixedRoomRates = hasFreeMixed || (paidSuiteRates.length > 1 && new Set(paidSuiteRates).size > 1);
-  const metaRoomRate = extractRatePerRoomFromNotes(booking.notes);
-  const suitRateFound = getMaxSuiteRate(booking);
+  const metaRoomRate = extractRatePerRoomFromNotes(primaryRecord.notes);
+  const suitRateFound = getMaxSuiteRate(primaryRecord);
 
-  const dailyTotalRent = calculateBookingRent(booking);
-  const singleRoomRent = isMixedRoomRates
-    ? 0
-    : (numRooms > 0 && dailyTotalRent > 0
-      ? Math.round(dailyTotalRent / numRooms)
-      : (metaRoomRate > 0 ? metaRoomRate : (suitRateFound > 1 ? suitRateFound : 0)));
-
+  // Temporarily ignore GOVT override in calculateBookingRent only if user manually switches receipt selector away from GOVT
   const normalizedMode = (paymentMode || 'CASH').toUpperCase();
-  const isGovtFreeMode = ['GOVT', 'VIP', 'FREE', 'COMPLIMENTARY'].includes(normalizedMode);
+  const isGovtFreeMode = isExemptRentMode(normalizedMode);
+  const dailyTotalRent = isGovtFreeMode
+    ? 0
+    : calculateBookingRent({
+        ...primaryRecord,
+        payment_mode: paymentMode,
+        notes: primaryRecord.notes,
+      });
+
+  const singleRoomRent = isGovtFreeMode || isMixedRoomRates
+    ? 0
+    : numRooms > 0 && dailyTotalRent > 0
+    ? Math.round(dailyTotalRent / numRooms)
+    : metaRoomRate > 0
+    ? metaRoomRate
+    : suitRateFound > 1
+    ? suitRateFound
+    : 0;
 
   let totalRentAmount = 0;
   if (!isGovtFreeMode) {
@@ -151,28 +165,38 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         totalRentAmount = dailyTotalRent;
       } else if (hourlyRate && hourlyRate > 0) {
         totalRentAmount = hourlyRate * stayHours * numRooms;
-      } else if (Number(booking.total_amount) > 0) {
-        totalRentAmount = Number(booking.total_amount);
+      } else if (Number(primaryRecord.total_amount) > 0) {
+        totalRentAmount = Number(primaryRecord.total_amount);
       }
     } else {
-      totalRentAmount = dailyTotalRent * totalDays;
+      totalRentAmount =
+        allGuestBookings.length > 1
+          ? allGuestBookings.reduce((acc, dayB) => acc + calculateBookingRent({ ...dayB, payment_mode: paymentMode }), 0)
+          : dailyTotalRent * totalDays;
     }
   }
 
-  const foodAmount = booking.food_amount !== undefined && Number(booking.food_amount) >= 0
-    ? Number(booking.food_amount)
-    : extractFoodAmountFromNotes(booking.notes);
-  const expenditure = booking.expenditure !== undefined && Number(booking.expenditure) >= 0
-    ? Number(booking.expenditure)
-    : extractExpenditureFromNotes(booking.notes);
+  const foodAmount = Math.max(
+    calculateBookingFoodAmount(primaryRecord),
+    ...allGuestBookings.map((b) => calculateBookingFoodAmount(b))
+  );
+  const expenditure = Math.max(
+    calculateBookingExpenditure(primaryRecord),
+    ...allGuestBookings.map((b) => calculateBookingExpenditure(b))
+  );
   const grossTotal = totalRentAmount + foodAmount;
-  // Free rooms with no room rent and no food charge must never become negative
   const grandTotal = grossTotal <= 0 ? 0 : Math.max(0, grossTotal - expenditure);
-  const collectedBy = booking.collected_by || extractCollectedByFromNotes(booking.notes);
+  const collectedBy = primaryRecord.collected_by || extractCollectedByFromNotes(primaryRecord.notes);
 
-  const isBank = !isGovtFreeMode && isBankPaymentMode(normalizedMode);
-  const bankRent = isBank ? totalRentAmount : 0;
-  const cashRent = !isGovtFreeMode && !isBank ? totalRentAmount : 0;
+  const meta = parseBookingMeta(primaryRecord.notes);
+  const isBankRent = !isGovtFreeMode && isBankPaymentMode(normalizedMode);
+  const bankRent = isBankRent ? totalRentAmount : 0;
+  const cashRent = !isGovtFreeMode && !isBankRent ? totalRentAmount : 0;
+
+  const foodMode = (meta.foodPaymentMode || normalizedMode).toUpperCase();
+  const isBankFood = foodAmount > 0 && isBankPaymentMode(foodMode === 'GOVT' ? 'CASH' : foodMode);
+  const bankFood = isBankFood ? foodAmount : 0;
+  const cashFood = foodAmount > 0 && !isBankFood ? foodAmount : 0;
 
   const getPaymentModeLabel = (mode?: string) => {
     const m = (mode || '').toUpperCase();
@@ -304,22 +328,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
             {/* Guest Details */}
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 mb-4 text-xs space-y-1.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                <p><span className="font-bold text-slate-700">अतिथि का नाम:</span> <span className="font-bold text-slate-900 text-sm">{formatGuestDisplayName(booking.guest_name || '')}</span></p>
-                <p className="sm:text-right"><span className="font-bold text-slate-700">मोबाइल नं०:</span> <span className="font-bold font-mono">{booking.mobile_number}</span></p>
+              <div className="grid grid-cols-2 gap-1">
+                <p><span className="font-bold text-slate-700">अतिथि का नाम:</span> <span className="font-bold text-slate-900 text-sm">{formatGuestDisplayName(primaryRecord.guest_name || '')}</span></p>
+                <p className="text-right"><span className="font-bold text-slate-700">मोबाइल नं०:</span> <span className="font-bold font-mono">{primaryRecord.mobile_number}</span></p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                <p><span className="font-bold text-slate-700">किसके संदर्भ से:</span> {booking.reference}</p>
-                <p className="sm:text-right"><span className="font-bold text-slate-700">आवंटित सूट:</span> <span className="font-bold text-blue-900">{suitsDisplay}</span></p>
+              <div className="grid grid-cols-2 gap-1">
+                <p><span className="font-bold text-slate-700">किसके संदर्भ से:</span> {primaryRecord.reference}</p>
+                <p className="text-right"><span className="font-bold text-slate-700">आवंटित सुइट:</span> <span className="font-bold text-blue-900">{suitsDisplay}</span></p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-1 border-t border-slate-200">
+              <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-200">
                 <p>
                   <span className="font-bold text-slate-700">अवधि:</span>{' '}
                   {isHourly
                     ? `${cinHindi} (समय ${checkInTime} से ${checkOutTime})`
                     : checkInDate === checkOutDate ? cinHindi : `${cinHindi} से ${coutHindi}`}
                 </p>
-                <p className="sm:text-right">
+                <p className="text-right">
                   <span className="font-bold text-slate-700">{isHourly ? 'प्रकार / समय:' : 'कुल दिन:'}</span>{' '}
                   <span className="font-bold">
                     {isHourly ? `अल्पकालिक ठहराव (${stayHours} घंटे)` : `${totalDays} दिवस (${totalDays} रात्रि)`}
@@ -328,9 +352,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </div>
             </div>
 
-            {/* Charges Table with horizontal scroll safety on mobile */}
-            <div data-pdf-block="true" className="overflow-x-auto w-full mb-4">
-              <table className="w-full min-w-[450px] sm:min-w-0 text-xs border border-slate-300">
+            {/* Charges Table (fits mobile container & A4 PDF identically without clipping) */}
+            <div data-pdf-block="true" className="w-full mb-4">
+              <table className="w-full text-[11px] sm:text-xs border border-slate-300">
                 <thead>
                   <tr className="bg-slate-800 text-white font-bold text-left">
                     <th className="p-2 border border-slate-300">क्र०</th>
@@ -350,24 +374,28 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       {isHourly ? `${stayHours} घंटे` : totalDays}
                     </td>
                     <td className="p-2 border border-slate-300 text-right font-mono" rowSpan={3}>
-                      {isHourly ? (
+                      {isGovtFreeMode ? (
+                        'शासकीय / निःशुल्क'
+                      ) : isHourly ? (
                         hourlyRate && hourlyRate > 0 ? (
                           numRooms > 1
-                            ? `₹${hourlyRate}/घंटा × ${numRooms} कमरा`
-                            : `₹${hourlyRate}/घंटा`
+                            ? `₹${hourlyRate.toLocaleString('en-IN')}/घंटा × ${numRooms}`
+                            : `₹${hourlyRate.toLocaleString('en-IN')}/घंटा`
                         ) : (
-                          `₹${totalRentAmount} (फ्लैट दर)`
+                          `₹${totalRentAmount.toLocaleString('en-IN')} (फ्लैट दर)`
                         )
+                      ) : dailyTotalRent > 0 ? (
+                        isMixedRoomRates
+                          ? `₹${dailyTotalRent.toLocaleString('en-IN')} (${numRooms} कमरे)`
+                          : numRooms > 1
+                          ? `₹${singleRoomRent.toLocaleString('en-IN')} × ${numRooms} = ₹${dailyTotalRent.toLocaleString('en-IN')}`
+                          : `₹${singleRoomRent.toLocaleString('en-IN')}`
                       ) : (
-                        dailyTotalRent > 0
-                          ? (isMixedRoomRates
-                            ? `₹${dailyTotalRent.toLocaleString('en-IN')} (${numRooms} कमरे)`
-                            : (numRooms > 1 ? `₹${singleRoomRent} × ${numRooms} = ₹${dailyTotalRent}` : `₹${singleRoomRent}`))
-                          : 'As per applicable'
+                        'As per applicable'
                       )}
                     </td>
                     <td className="p-2 border border-slate-300 text-right font-bold font-mono">
-                      {totalRentAmount > 0 ? `₹${totalRentAmount}` : 'As per applicable'}
+                      {totalRentAmount > 0 ? `₹${totalRentAmount.toLocaleString('en-IN')}` : 'As per applicable'}
                     </td>
                   </tr>
                   <tr data-no-break="true" className="bg-blue-50/40 text-[11px]">
@@ -390,6 +418,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     <td className="p-2 border border-slate-300 text-center font-bold">2</td>
                     <td className="p-2 border border-slate-300">
                       खान-पान / भोजन व्यवस्था संग्रह (Food Charges)
+                      {foodAmount > 0 && (
+                        <span className="block text-[10px] text-slate-500">
+                          ({isBankFood ? `बैंक / ऑनलाइन: ₹${bankFood.toLocaleString('en-IN')}` : `नकद: ₹${cashFood.toLocaleString('en-IN')}`})
+                        </span>
+                      )}
                     </td>
                     <td className="p-2 border border-slate-300 text-center">-</td>
                     <td className="p-2 border border-slate-300 text-right font-medium">

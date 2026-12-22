@@ -40,7 +40,7 @@ interface BookingRequestsViewProps {
   isAdmin: boolean;
   isOperator: boolean;
   onRefresh: () => Promise<void>;
-  onNavigateToBookings?: () => void;
+  onNavigateToBookings?: (initialSearch?: string) => void;
   onOpenLetter?: (booking: Booking) => void;
   onOpenRecordCollection?: (booking: Booking) => void;
 }
@@ -107,12 +107,21 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
   // WhatsApp Message Generator
   const getRequestWhatsAppUrl = (req: BookingRequest) => {
     let msg = '';
-    const cleanMobile = req.mobile_number.replace(/\D/g, '');
-    const fullPhone = cleanMobile.startsWith('91') ? cleanMobile : `91${cleanMobile}`;
+    const cleanMobile = (req.mobile_number || '').replace(/\D/g, '');
+    const fullPhone =
+      cleanMobile.length === 10
+        ? `91${cleanMobile}`
+        : cleanMobile.length === 11 && cleanMobile.startsWith('0')
+        ? `91${cleanMobile.slice(1)}`
+        : cleanMobile;
+    const trimmedGuest = (req.guest_name || '').trim();
+    const guestSalutation = /^(श्री|श्रीमती|सुश्री|डॉ०|डॉ\.|dr\.?|mrs\.?|ms\.?|mr\.?)(\s|$)/i.test(trimmedGuest)
+      ? trimmedGuest
+      : `श्री ${trimmedGuest}`;
 
     if (req.status === 'APPROVED') {
       msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
-        ` सादर प्रणाम श्री ${req.guest_name} जी,\n` +
+        ` सादर प्रणाम ${guestSalutation} जी,\n` +
         `आपके द्वारा POGH AYD अयोध्या में कमरा आरक्षण हेतु दिया गया अनुरोध संख्या *${req.request_number}* स्वीकृत कर लिया गया है।\n\n` +
         `📅 आगमन तिथि: ${formatToDisplayDate(req.check_in_date)} (${req.check_in_time || '12:00 PM'})\n` +
         `📅 प्रस्थान तिथि: ${formatToDisplayDate(req.check_out_date)} (${req.check_out_time || '12:00 PM'})\n` +
@@ -121,13 +130,13 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     } else if (req.status === 'REJECTED') {
       msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
-        `सादर प्रणाम श्री ${req.guest_name} जी,\n` +
+        `सादर प्रणाम ${guestSalutation} जी,\n` +
         `आपके द्वारा POGH AYD अयोध्या में कमरा आरक्षण अनुरोध संख्या *${req.request_number}* की समीक्षा की गई।\n\n` +
         `खेद सहित सूचित करना है कि ${req.rejection_reason || 'कमरे उपलब्ध न होने / प्रशासनिक कारणों'} से आपका अनुरोध इस बार स्वीकार नहीं किया जा सका। असुविधा के लिए खेद है।\n\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     } else {
       msg = `*पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD) अयोध्या*\n\n` +
-        `सादर प्रणाम श्री ${req.guest_name} जी,\n` +
+        `सादर प्रणाम ${guestSalutation} जी,\n` +
         `आपका कमरा आरक्षण अनुरोध संख्या *${req.request_number}* प्राप्त हो गया है और वर्तमान में समीक्षाधीन है। निर्णय होते ही आपको सूचित किया जाएगा।\n\n` +
         `_कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या_`;
     }
@@ -484,7 +493,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={language === 'hi' ? 'पुरानी बुकिंग, अतिथि नाम, मोबाइल, अनुरोध संख्या से खोजें...' : 'Search past bookings, name, mobile, reference...'}
-            className="w-full pl-9 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm placeholder:text-slate-400 focus:bg-white focus:border-slate-400 focus:outline-none transition"
+            className="w-full pl-9 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm placeholder:text-slate-400 focus:bg-white focus:border-slate-400 focus:outline-none transition"
           />
           {searchTerm && (
             <button
@@ -554,7 +563,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
               {onNavigateToBookings && (
                 <button
                   type="button"
-                  onClick={onNavigateToBookings}
+                  onClick={() => onNavigateToBookings(searchTerm.trim())}
                   className="self-start sm:self-auto px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 transition shrink-0 cursor-pointer shadow-2xs"
                 >
                   {language === 'hi' ? 'पूरी पंजिका खोलें' : 'Open Register'}
@@ -808,7 +817,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
             {onNavigateToBookings && (
               <button
                 type="button"
-                onClick={onNavigateToBookings}
+                onClick={() => onNavigateToBookings(searchTerm.trim())}
                 className="flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-800 transition cursor-pointer"
               >
                 <span>{language === 'hi' ? 'पूरी पंजिका देखें' : 'View Full Register'}</span>
@@ -899,7 +908,7 @@ export const BookingRequestsView: React.FC<BookingRequestsViewProps> = ({
                   {onNavigateToBookings && (
                     <button
                       type="button"
-                      onClick={onNavigateToBookings}
+                      onClick={() => onNavigateToBookings(searchTerm.trim())}
                       className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
                     >
                       <span>{language === 'hi' ? 'पंजिका में खोलें' : 'View in Register'}</span>

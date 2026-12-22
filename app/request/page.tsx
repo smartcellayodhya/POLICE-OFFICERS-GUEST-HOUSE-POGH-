@@ -4,8 +4,9 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { BookingRequest } from '@/lib/types';
 import { REFERENCES } from '@/lib/constants';
-import { formatToDisplayDate, formatToISODate } from '@/lib/dateUtils';
+import { formatToDisplayDate, formatToISODate, getTodayIST, shiftISODate } from '@/lib/dateUtils';
 import { apiSubmitBookingRequest, apiTrackBookingRequest } from '@/lib/requestUtils';
+import { copyTextSafely } from '@/lib/clipboard';
 import {
   Send,
   Search,
@@ -37,6 +38,31 @@ export default function BookingRequestPublicPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+  }, [lang]);
+
+  const computeCheckOutFromHours = (startTimeStr: string, hrs: number): string => {
+    const m = startTimeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    let totalMins = 10 * 60;
+    if (m) {
+      let hh = parseInt(m[1], 10);
+      const mm = parseInt(m[2], 10);
+      const ap = m[3].toUpperCase();
+      if (ap === 'PM' && hh < 12) hh += 12;
+      if (ap === 'AM' && hh === 12) hh = 0;
+      totalMins = hh * 60 + mm;
+    }
+    const endMins = (totalMins + Math.round(hrs * 60)) % (24 * 60);
+    const endH24 = Math.floor(endMins / 60);
+    const endM = endMins % 60;
+    const suffix = endH24 >= 12 ? 'PM' : 'AM';
+    const endH12 = endH24 % 12 === 0 ? 12 : endH24 % 12;
+    return `${String(endH12).padStart(2, '0')}:${String(endM).padStart(2, '0')} ${suffix}`;
+  };
+
   const togglePublicLang = () => {
     const nextLang = lang === 'en' ? 'hi' : 'en';
     setLang(nextLang);
@@ -55,10 +81,8 @@ export default function BookingRequestPublicPage() {
   const [department, setDepartment] = useState('');
 
   // Default dates: Today & Tomorrow using local IST calendar
-  const todayISO = formatToISODate(new Date());
-  const tomorrowDate = new Date();
-  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-  const tomorrowISO = formatToISODate(tomorrowDate);
+  const todayISO = getTodayIST();
+  const tomorrowISO = shiftISODate(todayISO, 1);
 
   const [checkInDate, setCheckInDate] = useState(todayISO);
   const [checkOutDate, setCheckOutDate] = useState(tomorrowISO);
@@ -201,10 +225,12 @@ export default function BookingRequestPublicPage() {
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyToClipboard = async (text: string) => {
+    const ok = await copyTextSafely(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   return (
@@ -212,23 +238,23 @@ export default function BookingRequestPublicPage() {
       
       {/* Executive Clean Header */}
       <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sticky top-0 z-30 shadow-2xs pt-safe">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full bg-white p-2 shadow-sm border border-slate-200 flex-shrink-0 flex items-center justify-center overflow-hidden">
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white p-2 shadow-sm border border-slate-200 shrink-0 flex items-center justify-center overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/up_police_logo.png" alt="UP Police" className="w-full h-full object-contain" />
             </div>
-            <div>
-              <h1 className="text-sm font-bold text-slate-900 tracking-tight leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight leading-tight truncate">
                 {isEn ? 'POGH AYD • Guest House' : 'POGH AYD • ऑफिसर्स गेस्ट हाउस'}
               </h1>
-              <p className="text-[11px] text-slate-500 font-medium">
+              <p className="text-[10px] sm:text-[11px] text-slate-500 font-medium truncate">
                 {isEn ? 'Ayodhya Police • Booking Request Portal' : 'अयोध्या पुलिस • आरक्षण अनुरोध पोर्टल'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Language Switcher */}
             <button
               type="button"
@@ -413,7 +439,7 @@ export default function BookingRequestPublicPage() {
                     <select
                       value={nameHonorific}
                       onChange={(e) => setNameHonorific(e.target.value)}
-                      className="w-24 px-2 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-bold text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition shrink-0 cursor-pointer"
+                      className="w-24 px-2 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-bold text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition shrink-0 cursor-pointer"
                       title={isEn ? 'Select Title' : 'उपाधि / शीर्षक'}
                     >
                       <option value="श्री">श्री</option>
@@ -428,7 +454,7 @@ export default function BookingRequestPublicPage() {
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
                       placeholder={isEn ? 'e.g. Rahul Yadav' : 'उदा. राहुल यादव'}
-                      className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                      className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                     />
                   </div>
                 </div>
@@ -445,7 +471,7 @@ export default function BookingRequestPublicPage() {
                     value={mobileNumber}
                     onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, ''))}
                     placeholder={isEn ? '10-digit active mobile number' : '10 अंकों का सक्रिय मोबाइल नंबर'}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-mono"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-mono"
                   />
                 </div>
 
@@ -463,7 +489,7 @@ export default function BookingRequestPublicPage() {
                       value={designation}
                       onChange={(e) => setDesignation(e.target.value)}
                       placeholder={isEn ? 'e.g. Dy. SP / Inspector' : 'उदा. पुलिस उपाधीक्षक / निरीक्षक'}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                     />
                   </div>
 
@@ -479,7 +505,7 @@ export default function BookingRequestPublicPage() {
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
                       placeholder={isEn ? 'e.g. UP Police, Varanasi' : 'उदा. यूपी पुलिस, वाराणसी'}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                     />
                   </div>
                 </div>
@@ -494,9 +520,9 @@ export default function BookingRequestPublicPage() {
                       type="button"
                       onClick={() => {
                         setStayType('STANDARD');
-                        const d = new Date(checkInDate + 'T00:00:00');
-                        d.setDate(d.getDate() + 1);
-                        setCheckOutDate(formatToISODate(d));
+                        setCheckOutDate(shiftISODate(checkInDate, 1));
+                        setCheckInTime('12:00 PM');
+                        setCheckOutTime('12:00 PM');
                       }}
                       className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
                         stayType === 'STANDARD'
@@ -509,8 +535,11 @@ export default function BookingRequestPublicPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        const startT = checkInTime === '12:00 PM' ? '10:00 AM' : checkInTime;
                         setStayType('HOURLY');
                         setCheckOutDate(checkInDate);
+                        setCheckInTime(startT);
+                        setCheckOutTime(computeCheckOutFromHours(startT, hourlyHours));
                       }}
                       className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
                         stayType === 'HOURLY'
@@ -535,7 +564,10 @@ export default function BookingRequestPublicPage() {
                           <button
                             key={hrs}
                             type="button"
-                            onClick={() => setHourlyHours(hrs)}
+                            onClick={() => {
+                              setHourlyHours(hrs);
+                              setCheckOutTime(computeCheckOutFromHours(checkInTime, hrs));
+                            }}
                             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                               hourlyHours === hrs
                                 ? 'bg-amber-600 text-white shadow-2xs'
@@ -562,7 +594,7 @@ export default function BookingRequestPublicPage() {
                       min={todayISO}
                       value={checkInDate}
                       onChange={(e) => handleCheckInDateChange(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                     />
                   </div>
                   <div>
@@ -572,9 +604,15 @@ export default function BookingRequestPublicPage() {
                     <input
                       type="text"
                       value={checkInTime}
-                      onChange={(e) => setCheckInTime(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCheckInTime(val);
+                        if (stayType === 'HOURLY' && /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.test(val.trim())) {
+                          setCheckOutTime(computeCheckOutFromHours(val, hourlyHours));
+                        }
+                      }}
                       placeholder="12:00 PM"
-                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-medium"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-medium"
                     />
                   </div>
                 </div>
@@ -596,7 +634,7 @@ export default function BookingRequestPublicPage() {
                         min={checkInDate}
                         value={checkOutDate}
                         onChange={(e) => setCheckOutDate(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                       />
                     )}
                   </div>
@@ -609,7 +647,7 @@ export default function BookingRequestPublicPage() {
                       value={checkOutTime}
                       onChange={(e) => setCheckOutTime(e.target.value)}
                       placeholder="12:00 PM"
-                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-medium"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition font-medium"
                     />
                   </div>
                 </div>
@@ -623,7 +661,7 @@ export default function BookingRequestPublicPage() {
                     required
                     value={reference}
                     onChange={(e) => setReference(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                   >
                     {REFERENCES.map((r) => (
                       <option key={r} value={r}>
@@ -638,7 +676,7 @@ export default function BookingRequestPublicPage() {
                       value={customRef}
                       onChange={(e) => setCustomRef(e.target.value)}
                       placeholder={isEn ? 'Enter officer or reference name *' : 'अधिकारी अथवा संदर्भ का नाम दर्ज करें *'}
-                      className="mt-2 w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs focus:bg-white focus:border-slate-400 focus:outline-none"
+                      className="mt-2 w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-xs focus:bg-white focus:border-slate-400 focus:outline-none"
                     />
                   )}
                 </div>
@@ -656,7 +694,7 @@ export default function BookingRequestPublicPage() {
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={isEn ? 'Any special requirement or notes...' : 'कोई विशेष आवश्यकता अथवा विवरण...'}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                   />
                 </div>
 
@@ -702,7 +740,7 @@ export default function BookingRequestPublicPage() {
                   value={trackQuery}
                   onChange={(e) => setTrackQuery(e.target.value)}
                   placeholder={isEn ? 'Request ID or 10-digit Mobile No.' : 'Request ID या 10 अंकों का मोबाइल नंबर'}
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-base sm:text-sm focus:bg-white focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 transition"
                 />
                 <button
                   type="submit"
@@ -814,7 +852,7 @@ export default function BookingRequestPublicPage() {
       </main>
 
       {/* Clean Footer */}
-      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
+      <footer className="border-t border-slate-200 bg-white py-4 pb-safe text-center text-xs text-slate-500">
         <p>&copy; {new Date().getFullYear()} {isEn ? 'Ayodhya Police • Police Officers Guest House (POGH AYD)' : 'अयोध्या पुलिस • पुलिस ऑफिसर्स गेस्ट हाउस (POGH AYD)'}</p>
       </footer>
     </div>

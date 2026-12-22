@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyServerCredentials, createSessionToken, setAuthCookie } from '@/lib/serverAuth';
+import {
+  verifyServerCredentials,
+  createSessionToken,
+  setAuthCookie,
+  checkRateLimit,
+  getClientIp,
+} from '@/lib/serverAuth';
 
 export async function POST(req: NextRequest) {
   try {
@@ -22,7 +28,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const user = await verifyServerCredentials(username, password);
+    const ip = getClientIp(req);
+    const rateCheck = checkRateLimit(`login:${ip}:${username.trim().toLowerCase()}`, 10, 5 * 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `अत्यधिक लॉगिन प्रयास। कृपया ${rateCheck.retryAfterSec} सेकंड बाद पुनः प्रयास करें।`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const { user, authUnavailable } = await verifyServerCredentials(username, password);
+    if (authUnavailable) {
+      return NextResponse.json(
+        { success: false, error: 'डेटाबेस प्रमाणीकरण सेवा अभी अस्थायी रूप से अनुपलब्ध है। कृपया पुनः प्रयास करें।' },
+        { status: 503 }
+      );
+    }
+
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'अमान्य क्रेडेंशियल (Invalid username or password)' },
@@ -30,14 +55,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = createSessionToken(user);
+    const token = await createSessionToken(user);
     const response = NextResponse.json({
       success: true,
       user,
-      token, // Also returned for client-side API/offline fallback storage
+      token,
     });
 
-    // Set secure httpOnly cookie
     return setAuthCookie(response, token);
   } catch (err: any) {
     console.error('Login route error:', err);

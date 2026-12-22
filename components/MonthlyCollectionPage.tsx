@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useRef, useDeferredValue } from 'react';
+import { flushSync } from 'react-dom';
 import { Booking } from '@/lib/types';
-import { formatMonthKey, formatToHindiDate, formatToDisplayDate } from '@/lib/dateUtils';
+import { formatMonthKey, formatToHindiDate, getTodayIST, getCurrentMonthKeyIST, getLastMonthKeyIST } from '@/lib/dateUtils';
 import {
   calculateBookingRent,
   getBookingRoomsCount,
@@ -11,11 +12,10 @@ import {
   extractDispatchNoFromNotes,
   extractGroupIdFromNotes,
   calculateBookingFoodAmount,
-  calculateBookingTotalCollection,
   calculateBookingExpenditure,
-  calculateBookingNetCollection,
   extractPaymentModeFromNotes,
   isHourlyBooking,
+  isMaintenanceBooking,
   getBookingPaymentSplit,
   parseBookingMeta,
   extractCheckInDateFromNotes,
@@ -35,16 +35,13 @@ import {
   ChevronUp,
   Search,
   Building2,
-  TrendingUp,
   TrendingDown,
-  History,
   FileText,
-  Award,
-  CheckCircle2,
   BarChart3,
   Utensils,
   Smartphone,
   Wallet,
+  X,
 } from 'lucide-react';
 
 interface MonthlyCollectionPageProps {
@@ -80,14 +77,14 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     return () => window.removeEventListener(BANK_BALANCE_CHANGE_EVENT, updateBalance);
   }, []);
 
-  // Format suits array cleanly to avoid repetitive text overflowing (e.g. ['सूट 1', 'सूट 2', 'सूट 3'] -> 'सूट 1, 2, 3' or ['Suite 1', 'Suite 2'] -> 'Suite 1, 2')
+  // Format suits array cleanly to avoid repetitive text overflowing (e.g. ['सुइट 1', 'सुइट 2'] -> 'सुइट 1, 2')
   const formatSuitsDisplay = (suitsList: string[]) => {
     if (!suitsList || suitsList.length === 0) return '-';
     if (suitsList.length === 1) return suitsList[0];
-    const allHindi = suitsList.every((s) => s.startsWith('सूट '));
-    if (allHindi) {
-      const nums = suitsList.map((s) => s.replace('सूट ', '').trim()).join(', ');
-      return `सूट ${nums}`;
+    const allHindiSuite = suitsList.every((s) => s.startsWith('सुइट ') || s.startsWith('सूट '));
+    if (allHindiSuite) {
+      const nums = suitsList.map((s) => s.replace(/सुइट\s*|सूट\s*/g, '').trim()).join(', ');
+      return `सुइट ${nums}`;
     }
     const allSuite = suitsList.every((s) => s.startsWith('Suite ') || s.startsWith('Suit '));
     if (allSuite) {
@@ -97,24 +94,19 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     return suitsList.join(', ');
   };
 
-  // Determine current and last month keys dynamically
+  // Determine current and last month keys dynamically in IST
   const { currentMonthKey, lastMonthKey } = useMemo(() => {
-    const now = new Date();
-    const currYear = now.getFullYear();
-    const currMonth = now.getMonth() + 1;
-    const currentKey = `${currYear}-${String(currMonth).padStart(2, '0')}`;
-
-    const lastMonthDate = new Date(currYear, currMonth - 2, 1);
-    const lastKey = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
-
-    return { currentMonthKey: currentKey, lastMonthKey: lastKey };
+    return {
+      currentMonthKey: getCurrentMonthKeyIST(),
+      lastMonthKey: getLastMonthKeyIST(),
+    };
   }, []);
 
   // Map of groupId -> primary bookingId that carries the food & expenditure for the stay
   const primaryGroupMap = useMemo(() => {
     const map: Record<string, string> = {};
     const sorted = [...bookings]
-      .filter((b) => b.status !== 'CANCELLED')
+      .filter((b) => b.status !== 'CANCELLED' && !isMaintenanceBooking(b))
       .sort((a, b) => (a.booking_date || '').localeCompare(b.booking_date || ''));
     for (const b of sorted) {
       const ref = b.group_id || extractGroupIdFromNotes(b.notes);
@@ -134,9 +126,9 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     [primaryGroupMap]
   );
 
-  // Aggregate active bookings by month (YYYY-MM)
+  // Aggregate active non-maintenance bookings by month (YYYY-MM)
   const monthlyData = useMemo(() => {
-    const active = bookings.filter((b) => b.status !== 'CANCELLED');
+    const active = bookings.filter((b) => b.status !== 'CANCELLED' && !isMaintenanceBooking(b));
     const monthMap: Record<
       string,
       {
@@ -271,8 +263,8 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       totalBookingsCount += m.bookings.length;
       totalRoomsCount += m.roomsCount;
 
-      if (m.grandTotal > peakRent) {
-        peakRent = m.grandTotal;
+      if (m.totalRent > peakRent) {
+        peakRent = m.totalRent;
         peakMonthKey = m.monthKey;
       }
 
@@ -295,20 +287,22 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       }
     });
 
+    const overallNetRevenue = Math.max(0, grandTotalRent + grandTotalFood - grandTotalExpenditure);
+
     return {
-      grandTotal: grandTotalRevenue,
+      grandTotal: overallNetRevenue,
       grandTotalRent,
       grandTotalFood,
       grandTotalExpenditure,
-      grandTotalRevenue,
+      grandTotalRevenue: overallNetRevenue,
       grandTotalBankRent,
       grandTotalCashRent,
       grandTotalBankFood,
       grandTotalCashFood,
       grandTotalBankExp,
       grandTotalCashExp,
-      grandTotalBankCollection,
-      grandTotalCashCollection,
+      grandTotalBankCollection: Math.max(0, grandTotalBankCollection),
+      grandTotalCashCollection: Math.max(0, grandTotalCashCollection),
       totalBookingsCount,
       totalRoomsCount,
       peakRent,
@@ -450,7 +444,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
             'पत्र क्रमांक': dispatchNo,
             'अधिकारी / अतिथि का नाम': formatGuestDisplayName(b.guest_name || ''),
             'पदनाम / संदर्भ': b.reference || '-',
-            'आवंटित सूट': suits,
+            'आवंटित सुइट': suits,
             'चेक-इन दिनांक': cinDate,
             'चेक-इन समय': cinTime,
             'चेक-आउट दिनांक': coutDate,
@@ -495,7 +489,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
         'पत्र क्रमांक': '-',
         'अधिकारी / अतिथि का नाम': `समस्त आवंटन (${overallStats.totalBookingsCount} पत्र)`,
         'पदनाम / संदर्भ': '-',
-        'आवंटित सूट': `${overallStats.totalRoomsCount} कक्ष दिवस`,
+        'आवंटित सुइट': `${overallStats.totalRoomsCount} कक्ष दिवस`,
         'चेक-इन दिनांक': '-',
         'चेक-इन समय': '-',
         'चेक-आउट दिनांक': '-',
@@ -555,10 +549,10 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     ];
     XLSX.utils.book_append_sheet(wb, detailWs, language === 'hi' ? 'दैनिक व विस्तृत विवरण' : 'Daily Allotment Details');
 
-    // Write file
+    // Write file using IST date
     XLSX.writeFile(
       wb,
-      `POGH_Ayodhya_Monthly_Collection_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
+      `POGH_Ayodhya_Monthly_Collection_Report_${getTodayIST()}.xlsx`
     );
   };
 
@@ -572,50 +566,49 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
     return formatMonthKey(selectedPrintMonth, language === 'hi' ? 'hi' : 'en');
   }, [selectedPrintMonth, language]);
 
-  // Dedicated Print Handler: prints either a specific month or all months
+  // Synchronous flush preserves mobile/iOS user-gesture activation for native Print / PDF Share Sheet
   const handlePrint = (targetMonth: string = selectedPrintMonth) => {
-    setActivePrintingMonth(targetMonth);
-    // Allow state to render into printRef before capturing iframe or converting to PDF
-    setTimeout(() => {
-      if (printRef.current) {
-        const title =
-          targetMonth === 'ALL'
-            ? 'POGH_Ayodhya_All_Months_Collection_Statement'
-            : `POGH_Ayodhya_${targetMonth}_Collection_Statement`;
-        printDocumentDirectly(printRef.current, title, true, 'landscape');
-      } else {
-        window.print();
-      }
-    }, 250);
+    flushSync(() => {
+      setActivePrintingMonth(targetMonth);
+    });
+    if (printRef.current) {
+      const title =
+        targetMonth === 'ALL'
+          ? 'POGH_Ayodhya_All_Months_Collection_Statement'
+          : `POGH_Ayodhya_${targetMonth}_Collection_Statement`;
+      printDocumentDirectly(printRef.current, title, true, 'landscape');
+    } else {
+      window.print();
+    }
   };
 
   // Direct PDF Download Handler for Mobile & Desktop
   const handleDownloadPDF = async (targetMonth: string = selectedPrintMonth) => {
-    setActivePrintingMonth(targetMonth);
-    setIsExportingPDF(true);
-    setTimeout(async () => {
-      if (printRef.current) {
-        const title =
-          targetMonth === 'ALL'
-            ? 'POGH_Ayodhya_All_Months_Collection_Statement'
-            : `POGH_Ayodhya_${targetMonth}_Collection_Statement`;
-        try {
-          await downloadElementAsPDF({
-            element: printRef.current,
-            filename: `${title}.pdf`,
-            orientation: 'landscape',
-          });
-        } catch (e) {
-          console.error('PDF export failed, falling back to print', e);
-          printDocumentDirectly(printRef.current, title, true, 'landscape');
-        } finally {
-          setIsExportingPDF(false);
-        }
-      } else {
+    flushSync(() => {
+      setActivePrintingMonth(targetMonth);
+      setIsExportingPDF(true);
+    });
+    if (printRef.current) {
+      const title =
+        targetMonth === 'ALL'
+          ? 'POGH_Ayodhya_All_Months_Collection_Statement'
+          : `POGH_Ayodhya_${targetMonth}_Collection_Statement`;
+      try {
+        await downloadElementAsPDF({
+          element: printRef.current,
+          filename: `${title}.pdf`,
+          orientation: 'landscape',
+        });
+      } catch (e) {
+        console.error('PDF export failed, falling back to print', e);
+        printDocumentDirectly(printRef.current, title, true, 'landscape');
+      } finally {
         setIsExportingPDF(false);
-        window.print();
       }
-    }, 250);
+    } else {
+      setIsExportingPDF(false);
+      window.print();
+    }
   };
 
   // Filtered list if search query entered (memoized with deferredSearch for 60fps typing)
@@ -876,7 +869,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
       {/* Search Bar & Filter */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-96">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
@@ -886,8 +879,18 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 ? 'माह, अधिकारी के नाम या पत्र संख्या से खोजें...'
                 : 'Search by month, officer name or dispatch no...'
             }
-            className="w-full pl-10 pr-4 py-2 text-xs bg-slate-50/70 border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 focus:bg-white transition"
+            className="w-full pl-10 pr-9 py-2 text-base sm:text-xs bg-slate-50/70 border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 focus:bg-white transition"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+              aria-label={language === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <span className="text-xs text-slate-500 font-semibold self-end sm:self-center">
@@ -995,9 +998,9 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                     </div>
                     <div className="text-[10.5px] sm:text-[11px] text-slate-500 font-medium leading-relaxed flex flex-wrap items-center sm:justify-end gap-x-1 gap-y-0.5 mt-0.5">
                       <span>{language === 'hi' ? 'कमरा' : 'Rent'}: ₹{m.totalRent.toLocaleString('en-IN')}</span>
-                      <span className="text-blue-700 font-semibold">(बैंक: ₹{m.totalBankRent.toLocaleString('en-IN')}</span>
+                      <span className="text-blue-700 font-semibold">({language === 'hi' ? 'बैंक' : 'Bank'}: ₹{m.totalBankRent.toLocaleString('en-IN')}</span>
                       <span className="text-slate-400">|</span>
-                      <span className="text-emerald-700 font-semibold">नकद: ₹{m.totalCashRent.toLocaleString('en-IN')})</span>
+                      <span className="text-emerald-700 font-semibold">{language === 'hi' ? 'नकद' : 'Cash'}: ₹{m.totalCashRent.toLocaleString('en-IN')})</span>
                       <span>• {language === 'hi' ? 'भोजन' : 'Food'}: ₹{m.totalFood.toLocaleString('en-IN')}</span>
                       {m.totalExpenditure > 0 && (
                         <span className="text-rose-600 font-semibold"> • {language === 'hi' ? 'खर्च' : 'Exp'}: -₹{m.totalExpenditure.toLocaleString('en-IN')}</span>
@@ -1069,7 +1072,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                             {language === 'hi' ? 'अतिथि / अधिकारी' : 'Officer / Guest'}
                           </th>
                           <th className="py-3 px-2.5 whitespace-nowrap">
-                            {language === 'hi' ? 'आवंटित सूट' : 'Suites'}
+                            {language === 'hi' ? 'आवंटित सुइट' : 'Suites'}
                           </th>
                           <th className="py-3 px-2.5 text-right whitespace-nowrap">
                             {language === 'hi' ? 'कमरा किराया' : 'Room Rent'}
@@ -1146,7 +1149,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                                 )}
                                 {b.mobile_number && (
                                   <div className="text-[11px] font-mono font-semibold text-slate-700 mt-0.5">
-                                    मो०: {b.mobile_number}
+                                    {language === 'hi' ? 'मो०:' : 'Mob:'} {b.mobile_number}
                                   </div>
                                 )}
                               </td>
@@ -1235,7 +1238,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
 
               {/* Center Heading */}
               <div style={{ textAlign: 'center', flex: 1, padding: '0 12px' }}>
-                <div style={{ fontSize: '18px', fontWeight: 900, color: '#000000', textTransform: 'uppercase', letterSpacing: '0.4px', lineHeight: 1.2 }}>
+                <div style={{ fontSize: '18px', fontWeight: 900, color: '#000000', textTransform: 'uppercase', lineHeight: 1.2 }}>
                   कार्यालय वरिष्ठ पुलिस अधीक्षक, जनपद अयोध्या
                 </div>
                 <div style={{ fontSize: '14px', fontWeight: 700, color: '#000000', marginTop: '2px', lineHeight: 1.25 }}>
@@ -1285,8 +1288,13 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 <span><strong>शुद्ध संग्रह:</strong> ₹{singleMonthPrintData.grandTotal.toLocaleString('en-IN')}</span>
               </div>
 
-              {/* Last Month Financial Carry-Forward Strip */}
+              {/* Last Month & Cumulative All-Prior Carry-Forward Strip */}
               {(() => {
+                const priorAllMonths = monthlyData.filter((m) => m.monthKey < singleMonthPrintData.monthKey);
+                const allPriorCashCollected = priorAllMonths.reduce((s, m) => s + m.totalCashRent + m.totalCashFood, 0);
+                const allPriorCashExp = priorAllMonths.reduce((s, m) => s + m.totalCashExp, 0);
+                const cumulativePriorCashInHand = Math.max(0, allPriorCashCollected - allPriorCashExp);
+
                 const prevGross = prevMonthPrintData ? prevMonthPrintData.totalRent + prevMonthPrintData.totalFood : 0;
                 const prevExp = prevMonthPrintData ? prevMonthPrintData.totalExpenditure : 0;
                 const prevCashCollected = prevMonthPrintData ? prevMonthPrintData.totalCashRent + prevMonthPrintData.totalCashFood : 0;
@@ -1297,20 +1305,20 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 const currCashCollected = singleMonthPrintData.totalCashRent + singleMonthPrintData.totalCashFood;
                 const currCashExp = singleMonthPrintData.totalCashExp;
                 const currCashInHand = Math.max(0, currCashCollected - currCashExp);
-                const totalInHandNow = prevCashInHand + currCashInHand;
+                const totalInHandNow = Math.max(0, (allPriorCashCollected + currCashCollected) - (allPriorCashExp + currCashExp));
 
                 return (
                   <div style={{ border: '1.5px solid #000000', borderTop: 'none', padding: '4px 8px', marginBottom: '8px', background: '#f8fafc', fontSize: '10.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                     <span>
-                      <strong>विगत माह ({prevMonthLabel}) स्थिति:</strong> कुल रुपया मिला: <strong>₹{prevGross.toLocaleString('en-IN')}</strong> | कुल खर्चा: <strong>₹{prevExp.toLocaleString('en-IN')}</strong> | <strong>हस्तगत नकद बचा था (In-Hand): ₹{prevCashInHand.toLocaleString('en-IN')}</strong>
+                      <strong>विगत माह ({prevMonthLabel}) स्थिति:</strong> कुल रुपया मिला: <strong>₹{prevGross.toLocaleString('en-IN')}</strong> | कुल खर्चा: <strong>₹{prevExp.toLocaleString('en-IN')}</strong> | <strong>मासिक नकद अवशेष: ₹{prevCashInHand.toLocaleString('en-IN')}</strong> (समस्त पूर्व संचयी नकद: ₹{cumulativePriorCashInHand.toLocaleString('en-IN')})
                     </span>
                     <span>|</span>
                     <span>
-                      <strong>कुल संचयी हस्तगत नकद (विगत + चालू): ₹{totalInHandNow.toLocaleString('en-IN')}</strong>
+                      <strong>कुल संचयी हस्तगत नकद (पूर्व समस्त + चालू): ₹{totalInHandNow.toLocaleString('en-IN')}</strong>
                     </span>
                     <span>|</span>
                     <span style={{ fontSize: '11px', fontWeight: 900, background: '#FFFFFF', padding: '1px 6px', border: '1px solid #000000' }}>
-                      <strong>बैंक खाता अवशेष: ₹{bankRecord.current_balance.toLocaleString('en-IN')}</strong>
+                      <strong>वर्तमान लाइव बैंक खाता अवशेष: ₹{bankRecord.current_balance.toLocaleString('en-IN')}</strong>
                     </span>
                   </div>
                 );
@@ -1327,7 +1335,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                     <tr style={{ background: '#f8fafc', color: '#000000', fontSize: '11px' }}>
                       <th rowSpan={2} style={{ padding: '4px 2px', border: '1.5px solid #000000', width: '28px', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle' }}>क्र०</th>
                       <th rowSpan={2} style={{ padding: '4px 5px', border: '1.5px solid #000000', width: '190px', textAlign: 'left', fontWeight: 800, verticalAlign: 'middle' }}>अधिकारी का नाम, पद / संदर्भ</th>
-                      <th rowSpan={2} style={{ padding: '4px 3px', border: '1.5px solid #000000', width: '80px', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle' }}>आवंटित सूट</th>
+                      <th rowSpan={2} style={{ padding: '4px 3px', border: '1.5px solid #000000', width: '80px', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle' }}>आवंटित सुइट</th>
                       <th rowSpan={2} style={{ padding: '4px 2px', border: '1.5px solid #000000', width: '70px', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle' }}>चेक-इन</th>
                       <th rowSpan={2} style={{ padding: '4px 2px', border: '1.5px solid #000000', width: '70px', textAlign: 'center', fontWeight: 800, verticalAlign: 'middle' }}>चेक-आउट</th>
                       
@@ -1494,7 +1502,16 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 const currNet = singleMonthPrintData.grandTotal;
                 const currMonthName = formatMonthKey(singleMonthPrintData.monthKey, 'hi');
 
-                // Previous Month Metrics (Last Month Carry Forward)
+                // Previous Month Metrics (Last Month Display) + Cumulative All-Prior Months
+                const priorAllMonths = monthlyData.filter((m) => m.monthKey < singleMonthPrintData.monthKey);
+                const allPriorCashCollected = priorAllMonths.reduce((s, m) => s + m.totalCashRent + m.totalCashFood, 0);
+                const allPriorCashExp = priorAllMonths.reduce((s, m) => s + m.totalCashExp, 0);
+                const cumulativePriorCashInHand = Math.max(0, allPriorCashCollected - allPriorCashExp);
+                const cumulativePriorNet = Math.max(
+                  0,
+                  priorAllMonths.reduce((s, m) => s + m.totalRent + m.totalFood - m.totalExpenditure, 0)
+                );
+
                 const prevRent = prevMonthPrintData ? prevMonthPrintData.totalRent : 0;
                 const prevFood = prevMonthPrintData ? prevMonthPrintData.totalFood : 0;
                 const prevGross = prevRent + prevFood;
@@ -1506,21 +1523,21 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                 const prevNet = prevMonthPrintData ? prevMonthPrintData.grandTotal : 0;
                 const prevMonthName = prevMonthPrintData ? formatMonthKey(prevMonthPrintData.monthKey, 'hi') : 'विगत माह (प्रारंभिक सत्र)';
 
-                const cumulativeNet = prevNet + currNet;
-                const totalInHandNow = prevCashInHand + currCashInHand;
+                const cumulativeNet = Math.max(0, cumulativePriorNet + (currGross - currExp));
+                const totalInHandNow = Math.max(0, (allPriorCashCollected + currCashCollected) - (allPriorCashExp + currCashExp));
                 const totalLiquidNow = totalInHandNow + bankRecord.current_balance;
 
                 return (
-                  <div data-pdf-block="true" style={{ marginTop: '8px', border: '1.5px solid #000000', padding: '6px 10px', background: '#FFFFFF', pageBreakInside: 'avoid', fontSize: '10.5px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1.5px solid #000000', paddingBottom: '4px', marginBottom: '6px', fontWeight: 800, fontSize: '11.5px' }}>
+                  <div style={{ marginTop: '8px', border: '1.5px solid #000000', padding: '6px 10px', background: '#FFFFFF', fontSize: '10.5px' }}>
+                    <div data-pdf-block="true" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1.5px solid #000000', paddingBottom: '4px', marginBottom: '6px', fontWeight: 800, fontSize: '11.5px' }}>
                       <span>राजकीय वित्तीय समाधान, विगत अवशेष एवं चालू माह लेखा सार (माह: {currMonthName}):</span>
                       <span>पत्रांक: POGH/लेखा-{singleMonthPrintData.monthKey}</span>
                     </div>
 
-                    {/* भाग (क): विगत माह लेखा एवं अवशेष (Last Month Carry Forward) */}
+                    {/* भाग (क): विगत माह लेखा एवं अवशेष */}
                     <div data-pdf-block="true" style={{ background: '#f8fafc', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
                       <div style={{ fontWeight: 800, fontSize: '11px', color: '#000000', marginBottom: '3px', textDecoration: 'underline' }}>
-                        भाग (क) — विगत माह ({prevMonthName}) का लेखा एवं अवशेष स्थिति:
+                        भाग (क) — विगत माह ({prevMonthName}) का लेखा एवं पूर्व अवशेष स्थिति:
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
                         <div style={{ borderRight: '1px dashed #94a3b8', paddingRight: '4px' }}>
@@ -1544,12 +1561,12 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                         </div>
 
                         <div style={{ borderRight: '1px dashed #94a3b8', paddingRight: '4px' }}>
-                          <div style={{ fontWeight: 800, fontSize: '10px', color: '#000000' }}>३. इन-हैंड नकद बचा था:</div>
+                          <div style={{ fontWeight: 800, fontSize: '10px', color: '#000000' }}>३. पूर्व संचयी नकद (In-Hand):</div>
                           <div style={{ fontWeight: 900, fontSize: '13px', color: '#000000', marginTop: '1px' }}>
-                            ₹{prevCashInHand.toLocaleString('en-IN')}
+                            ₹{cumulativePriorCashInHand.toLocaleString('en-IN')}
                           </div>
                           <div style={{ fontSize: '8.5px', color: '#000000' }}>
-                            (विगत हस्तगत नकद अवशेष)
+                            (गत माह का नकद: ₹{prevCashInHand.toLocaleString('en-IN')})
                           </div>
                         </div>
 
@@ -1565,7 +1582,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                       </div>
                     </div>
 
-                    {/* भाग (ख): चालू माह लेखा एवं लेन-देन (Current Month Transactions) */}
+                    {/* भाग (ख): चालू माह लेखा एवं लेन-देन */}
                     <div data-pdf-block="true" style={{ background: '#FFFFFF', border: '1px solid #000000', padding: '5px 8px', marginBottom: '6px' }}>
                       <div style={{ fontWeight: 800, fontSize: '11px', color: '#000000', marginBottom: '3px', textDecoration: 'underline' }}>
                         भाग (ख) — चालू माह ({currMonthName}) का लेखा एवं वित्तीय स्थिति:
@@ -1607,13 +1624,13 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                             ₹{currNet.toLocaleString('en-IN')}
                           </div>
                           <div style={{ fontSize: '8.5px', color: '#000000' }}>
-                            (संचयी: ₹{cumulativeNet.toLocaleString('en-IN')})
+                            (कुल संचयी: ₹{cumulativeNet.toLocaleString('en-IN')})
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* भाग (ग): सर्वकुल समेकित अंतिम अवशेष स्थिति (Closing Balance) */}
+                    {/* भाग (ग): सर्वकुल समेकित अंतिम अवशेष स्थिति */}
                     <div data-pdf-block="true" style={{ background: '#f1f5f9', border: '1.5px solid #000000', padding: '6px 8px' }}>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', alignItems: 'center' }}>
                         <div style={{ borderRight: '1.5px solid #000000', paddingRight: '8px' }}>
@@ -1622,12 +1639,12 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                             ₹{totalInHandNow.toLocaleString('en-IN')}
                           </div>
                           <div style={{ fontSize: '8.5px', color: '#000000' }}>
-                            (विगत नकद ₹{prevCashInHand.toLocaleString('en-IN')} + चालू नकद ₹{currCashInHand.toLocaleString('en-IN')})
+                            (पूर्व समस्त नकद ₹{cumulativePriorCashInHand.toLocaleString('en-IN')} + चालू नकद ₹{currCashInHand.toLocaleString('en-IN')})
                           </div>
                         </div>
 
                         <div style={{ borderRight: '1.5px solid #000000', paddingRight: '8px' }}>
-                          <div style={{ fontWeight: 800, fontSize: '10.5px' }}>वर्तमान बैंक खाता अवशेष:</div>
+                          <div style={{ fontWeight: 800, fontSize: '10.5px' }}>वर्तमान लाइव बैंक खाता अवशेष:</div>
                           <div style={{ fontWeight: 900, fontSize: '14px', color: '#000000', marginTop: '1px' }}>
                             ₹{bankRecord.current_balance.toLocaleString('en-IN')}
                           </div>
@@ -1642,7 +1659,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                             ₹{totalLiquidNow.toLocaleString('en-IN')}
                           </div>
                           <div style={{ fontSize: '8.5px', color: '#000000' }}>
-                            (कुल हस्तगत नकद + बैंक खाता अवशेष)
+                            (कुल हस्तगत नकद + वर्तमान बैंक खाता अवशेष)
                           </div>
                         </div>
                       </div>
@@ -1747,7 +1764,7 @@ export const MonthlyCollectionPage: React.FC<MonthlyCollectionPageProps> = ({
                         <tr style={{ background: '#f8fafc', color: '#000000', fontSize: '11px' }}>
                           <th rowSpan={2} style={{ padding: '4px 2px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderLeft: '1px solid #000000', borderRight: '1px solid #000000', width: '28px', textAlign: 'center', fontWeight: 800 }}>क्र०</th>
                           <th rowSpan={2} style={{ padding: '4px 5px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', width: '190px', textAlign: 'left', fontWeight: 800 }}>अधिकारी का नाम, पद / संदर्भ</th>
-                          <th rowSpan={2} style={{ padding: '4px 3px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', width: '80px', textAlign: 'center', fontWeight: 800 }}>आवंटित सूट</th>
+                          <th rowSpan={2} style={{ padding: '4px 3px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', width: '80px', textAlign: 'center', fontWeight: 800 }}>आवंटित सुइट</th>
                           <th rowSpan={2} style={{ padding: '4px 2px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', width: '70px', textAlign: 'center', fontWeight: 800 }}>चेक-इन</th>
                           <th rowSpan={2} style={{ padding: '4px 2px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', width: '70px', textAlign: 'center', fontWeight: 800 }}>चेक-आउट</th>
                           <th colSpan={3} style={{ padding: '4px 2px', borderTop: '1px solid #000000', borderBottom: '1px solid #000000', borderRight: '1px solid #000000', textAlign: 'center', fontWeight: 800, background: '#f1f5f9' }}>बैंक / ऑनलाइन (BANK)</th>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { changeUserPassword, adminResetUserPassword, syncLocalCustomCredential, AuthUser } from '@/lib/auth';
 import { logActivity } from '@/lib/auditLog';
 import { X, Lock, KeyRound, CheckCircle2, AlertCircle, Eye, EyeOff, User } from 'lucide-react';
@@ -30,6 +30,13 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -51,11 +58,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !submitting) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, submitting, onClose]);
 
   if (!isOpen) return null;
 
@@ -67,12 +74,15 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (newPassword !== confirmPassword) {
+    const trimmedNew = newPassword.trim();
+    const trimmedConfirm = confirmPassword.trim();
+
+    if (trimmedNew !== trimmedConfirm) {
       setErrorMsg(language === 'hi' ? 'नया पासवर्ड और पुष्टि पासवर्ड मेल नहीं खाते।' : 'New passwords do not match.');
       return;
     }
 
-    if (newPassword.length < 6) {
+    if (trimmedNew.length < 6) {
       setErrorMsg(language === 'hi' ? 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' : 'New password must be at least 6 characters.');
       return;
     }
@@ -91,12 +101,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           body: JSON.stringify({
             targetUsername: targetUser,
             currentPassword: isAdminResettingOther ? undefined : oldPassword.trim(),
-            newPassword: newPassword.trim(),
+            newPassword: trimmedNew,
           }),
         });
         const sData = await sRes.json();
         if (sRes.ok && sData.success) {
-          syncLocalCustomCredential(targetUser, newPassword.trim());
+          syncLocalCustomCredential(targetUser, trimmedNew);
           setSubmitting(false);
           setSuccessMsg(language === 'hi' ? 'पासवर्ड सफलतापूर्वक बदल दिया गया है!' : 'Password updated successfully!');
           const targetLabel =
@@ -111,7 +121,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             `उपयोगकर्ता: ${targetLabel}`,
             currentUser?.displayName || 'System'
           );
-          setTimeout(() => {
+          closeTimerRef.current = setTimeout(() => {
             onClose();
           }, 1200);
           return;
@@ -135,8 +145,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
         }
 
         const res = isAdminResettingOther
-          ? adminResetUserPassword(targetUser, newPassword.trim())
-          : changeUserPassword(targetUser, oldPassword.trim(), newPassword.trim());
+          ? adminResetUserPassword(targetUser, trimmedNew)
+          : changeUserPassword(targetUser, oldPassword.trim(), trimmedNew);
         setSubmitting(false);
         if (!res.success) {
           setErrorMsg(res.message);
@@ -146,7 +156,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
               ? 'पासवर्ड ऑफ़लाइन लोकल ब्राउज़र में अपडेट किया गया।'
               : 'Password updated in offline local mode.'
           );
-          setTimeout(() => {
+          closeTimerRef.current = setTimeout(() => {
             onClose();
           }, 1200);
         }
@@ -156,12 +166,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
   return (
     <div 
-      onClick={onClose}
+      onClick={() => !submitting && onClose()}
       className="fixed inset-0 z-50 overflow-y-auto flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-sans"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden sm:my-6 max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden sm:my-6 max-h-[90dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-amber-500">
@@ -174,8 +184,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             </h3>
           </div>
           <button
-            onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            type="button"
+            disabled={submitting}
+            onClick={() => !submitting && onClose()}
+            aria-label={language === 'hi' ? 'बंद करें' : 'Close'}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -196,7 +209,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTargetUser('admin');
+                    setOldPassword('');
+                    setNewPassword('');
+                    setConfirmPassword('');
                     setErrorMsg('');
+                    setSuccessMsg('');
                   }}
                   className={`py-2 px-2 rounded-xl text-xs font-bold transition border text-center ${
                     targetUser === 'admin'
@@ -210,7 +227,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTargetUser('operator');
+                    setOldPassword('');
+                    setNewPassword('');
+                    setConfirmPassword('');
                     setErrorMsg('');
+                    setSuccessMsg('');
                   }}
                   className={`py-2 px-2 rounded-xl text-xs font-bold transition border text-center ${
                     targetUser === 'operator'
@@ -224,7 +245,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTargetUser('officer');
+                    setOldPassword('');
+                    setNewPassword('');
+                    setConfirmPassword('');
                     setErrorMsg('');
+                    setSuccessMsg('');
                   }}
                   className={`py-2 px-2 rounded-xl text-xs font-bold transition border text-center ${
                     targetUser === 'officer'
@@ -265,10 +290,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-3.5 pr-10 py-2 text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
+                  className="w-full pl-3.5 pr-10 py-2 text-base sm:text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
                 />
                 <button
                   type="button"
+                  aria-label={showOldPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowOldPassword(!showOldPassword)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
                 >
@@ -297,10 +323,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full pl-3.5 pr-10 py-2 text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
+                className="w-full pl-3.5 pr-10 py-2 text-base sm:text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
               />
               <button
                 type="button"
+                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                 onClick={() => setShowNewPassword(!showNewPassword)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
               >
@@ -322,10 +349,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full pl-3.5 pr-10 py-2 text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
+                className="w-full pl-3.5 pr-10 py-2 text-base sm:text-sm rounded-xl border border-slate-300 focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition"
               />
               <button
                 type="button"
+                aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
               >
@@ -335,11 +363,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           </div>
 
           {/* Action Buttons */}
-          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5 pb-safe">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition"
+              disabled={submitting}
+              onClick={() => !submitting && onClose()}
+              className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 hover:bg-slate-100 transition disabled:opacity-50"
             >
               {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>

@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useMemo, useRef, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { Booking } from '@/lib/types';
 import { SUITS } from '@/lib/constants';
 import {
   formatToDisplayDate,
   formatToHindiDate,
   formatToISODate,
+  getTodayIST,
   getDayOfWeekName,
   getStayDates,
 } from '@/lib/dateUtils';
@@ -53,7 +54,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
   onQuickBook,
 }) => {
   const { language } = useLanguage();
-  const todayStr = formatToISODate(new Date());
+  const todayStr = getTodayIST();
 
   // Filter & Search states
   const [activeFilter, setActiveFilter] = useState<TabFilter>('upcoming');
@@ -63,8 +64,6 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
   const [jumpDate, setJumpDate] = useState<string>('');
   const [visibleCount, setVisibleCount] = useState<number>(20);
   const deferredSearch = useDeferredValue(searchQuery);
-
-  const datePickerRef = useRef<HTMLInputElement>(null);
 
   // Pre-index active bookings by date for O(1) instantaneous lookup (maps multi-day stays to every occupied night)
   const bookingsByDate = useMemo(() => {
@@ -91,7 +90,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
       });
     });
     return map;
-  }, [bookings]);
+  }, [bookings, todayStr]);
 
   // Helper to find booking for a suit on a specific date (O(1) day lookup)
   const getBookingForSuitOnDate = (suitKey: string, dateStr: string): Booking | undefined => {
@@ -291,7 +290,7 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
     }
 
     // 3. Suit filter (if specific suit selected)
-    if (selectedSuitFilter !== 'all' && activeFilter === 'booked_only' && !deferredSearch.trim()) {
+    if (selectedSuitFilter !== 'all' && !deferredSearch.trim()) {
       result = result.filter((d) => Boolean(getBookingForSuitOnDate(selectedSuitFilter, d)));
     }
 
@@ -311,28 +310,16 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
     activeFilter,
     todayStr,
     bookedDatesSet,
-    searchQuery,
+    deferredSearch,
     selectedSuitFilter,
     sortAscending,
-    bookings,
+    bookingsByDate,
   ]);
 
   // Visible subset for smooth performance
   const visibleDates = useMemo(() => {
     return filteredDates.slice(0, visibleCount);
   }, [filteredDates, visibleCount]);
-
-  const handleOpenCalendarPicker = () => {
-    try {
-      if (datePickerRef.current && 'showPicker' in datePickerRef.current) {
-        datePickerRef.current.showPicker();
-      } else {
-        datePickerRef.current?.focus();
-      }
-    } catch {
-      datePickerRef.current?.focus();
-    }
-  };
 
   const handleDateJump = (val: string) => {
     setJumpDate(val);
@@ -444,10 +431,12 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
                 placeholder={language === 'hi' ? 'अतिथि, फोन, तारीख...' : 'Search guest, phone...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition"
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-base sm:text-xs text-white placeholder-slate-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition"
               />
               {searchQuery && (
                 <button
+                  type="button"
+                  aria-label={language === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold"
                 >
@@ -460,10 +449,10 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
             <select
               value={selectedSuitFilter}
               onChange={(e) => setSelectedSuitFilter(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-amber-400 cursor-pointer"
+              className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-xl text-base sm:text-xs text-slate-200 focus:outline-none focus:border-amber-400 cursor-pointer"
               aria-label="Filter by Suite"
             >
-              <option value="all">{language === 'hi' ? 'सभी कमरें (5)' : 'All Suites (5)'}</option>
+              <option value="all">{language === 'hi' ? 'सभी सुइट (5)' : 'All Suites (5)'}</option>
               {SUITS.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -472,22 +461,17 @@ export const DateWiseRoomSchedule: React.FC<DateWiseRoomScheduleProps> = ({
             </select>
 
             {/* Jump to Specific Date Picker */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={handleOpenCalendarPicker}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-amber-500/40 hover:border-amber-400 text-amber-300 rounded-xl text-xs font-bold transition shadow-xs"
-                title={language === 'hi' ? 'सीधे किसी तारीख पर जाएं' : 'Jump directly to date'}
-              >
-                <Calendar className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline">{language === 'hi' ? 'तारीख चुनें' : 'Select Date'}</span>
-              </button>
+            <div
+              className="relative flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-amber-500/40 hover:border-amber-400 text-amber-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              title={language === 'hi' ? 'सीधे किसी तारीख पर जाएं' : 'Jump directly to date'}
+            >
+              <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline select-none">{language === 'hi' ? 'तारीख चुनें' : 'Select Date'}</span>
               <input
-                ref={datePickerRef}
                 type="date"
                 value={jumpDate}
                 onChange={(e) => handleDateJump(e.target.value)}
-                className="absolute inset-0 opacity-0 pointer-events-none w-full h-full"
+                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10 text-base"
                 aria-label="Jump to date"
               />
             </div>

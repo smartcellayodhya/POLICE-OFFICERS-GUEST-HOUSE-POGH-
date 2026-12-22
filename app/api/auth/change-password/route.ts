@@ -3,7 +3,7 @@ import { getAuthenticatedUser, verifyServerCredentials, updateServerPassword } f
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Unauthorized. Please login again.' },
@@ -67,8 +67,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const verified = await verifyServerCredentials(user.username, currentPassword.trim());
-    if (!verified) {
+    const verifiedRes = await verifyServerCredentials(user.username, currentPassword.trim());
+    if (verifiedRes.authUnavailable) {
+      return NextResponse.json(
+        { success: false, error: 'डेटाबेस प्रमाणीकरण सेवा अभी अनुपलब्ध है।' },
+        { status: 503 }
+      );
+    }
+    if (!verifiedRes.user) {
       return NextResponse.json(
         { success: false, error: 'वर्तमान पासवर्ड गलत है (Incorrect current password)' },
         { status: 400 }

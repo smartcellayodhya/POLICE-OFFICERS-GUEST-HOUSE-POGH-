@@ -14,11 +14,16 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 }) => {
   const { language } = useLanguage();
   const [fadingOut, setFadingOut] = useState(false);
-  const [removed, setRemoved] = useState(false);
+  const [removed, setRemoved] = useState(minDurationMs <= 0);
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
   useEffect(() => {
+    if (minDurationMs <= 0) {
+      setRemoved(true);
+      if (onFinishRef.current) onFinishRef.current();
+      return;
+    }
     let fadeTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       setFadingOut(true);

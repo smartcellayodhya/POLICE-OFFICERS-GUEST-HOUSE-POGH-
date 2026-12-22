@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { AuthUser } from '@/lib/auth';
+import { copyTextSafely } from '@/lib/clipboard';
 import { useLanguage } from '@/lib/languageContext';
 import {
   User,
@@ -46,22 +47,37 @@ export const UserMenu: React.FC<UserMenuProps> = ({
     ? (language === 'hi' ? 'काउंटर ऑपरेटर' : 'Counter Operator')
     : t('officer');
 
-  // Close dropdown on click outside
+  // Close dropdown on click/touch outside or Escape
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    if (!isOpen) return;
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('touchstart', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
 
   return (
     <div className="relative" ref={menuRef}>
       {/* Trigger Button */}
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
         className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-xl border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 transition shadow-2xs group"
         title={language === 'hi' ? 'यूज़र मेन्यू एवं भाषा विकल्प' : 'User Menu & Language Options'}
       >
@@ -166,12 +182,14 @@ export const UserMenu: React.FC<UserMenuProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 if (typeof window !== 'undefined') {
                   const requestUrl = `${window.location.origin}/request`;
-                  navigator.clipboard?.writeText(requestUrl).catch(() => {});
-                  setLinkCopied(true);
-                  setTimeout(() => setLinkCopied(false), 1800);
+                  const ok = await copyTextSafely(requestUrl);
+                  if (ok) {
+                    setLinkCopied(true);
+                    setTimeout(() => setLinkCopied(false), 1800);
+                  }
                 }
               }}
               className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left cursor-pointer"

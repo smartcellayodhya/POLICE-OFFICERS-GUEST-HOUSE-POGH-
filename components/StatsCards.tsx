@@ -3,16 +3,18 @@
 import React, { useMemo } from 'react';
 import { Booking } from '@/lib/types';
 import { SUITS } from '@/lib/constants';
-import { formatToISODate, formatMonthKey } from '@/lib/dateUtils';
+import { formatMonthKey, getTodayIST, getCurrentMonthKeyIST, getLastMonthKeyIST } from '@/lib/dateUtils';
 import {
   calculateBookingRent,
   calculateBookingFoodAmount,
   calculateBookingExpenditure,
+  calculateStayHours,
   extractGroupIdFromNotes,
   getBookingPaymentSplit,
   isBookingOccupyingDate,
   isSuitAllocatedInBooking,
   isHourlyBooking,
+  isMaintenanceBooking,
   extractStayHoursFromNotes,
 } from '@/lib/bookingUtils';
 import {
@@ -38,29 +40,24 @@ interface StatsCardsProps {
 const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthlyCollection, onFilterShortBookings }) => {
   const { language, t } = useLanguage();
 
-  const todayStr = formatToISODate(new Date());
+  const todayStr = getTodayIST();
 
-  // Determine current and last month keys dynamically
+  // Determine current and last month keys dynamically in IST
   const { currentMonthKey, lastMonthKey } = useMemo(() => {
-    const now = new Date();
-    const currYear = now.getFullYear();
-    const currMonth = now.getMonth() + 1;
-    const currentKey = `${currYear}-${String(currMonth).padStart(2, '0')}`;
-
-    const lastMonthDate = new Date(currYear, currMonth - 2, 1);
-    const lastKey = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
-
-    return { currentMonthKey: currentKey, lastMonthKey: lastKey };
+    return {
+      currentMonthKey: getCurrentMonthKeyIST(),
+      lastMonthKey: getLastMonthKeyIST(),
+    };
   }, []);
 
-  // Filter active bookings
+  // Filter active guest bookings (exclude CANCELLED and MAINTENANCE blocks from guest/financial KPIs)
   const activeBookings = useMemo(() => {
-    return bookings.filter((b) => b.status !== 'CANCELLED');
+    return bookings.filter((b) => b.status !== 'CANCELLED' && !isMaintenanceBooking(b));
   }, [bookings]);
 
-  // Today's Occupancy (accurately accounts for single-day and multi-day spans, excluding checked-out)
+  // Today's Occupancy (accurately accounts for single-day and multi-day spans + maintenance blocks, excluding checked-out)
   const todayRoomsOccupied = useMemo(() => {
-    const todayBookings = activeBookings.filter((b) => {
+    const todayBookings = bookings.filter((b) => {
       const st = (b.status || '').toUpperCase();
       if (st === 'CANCELLED' || st === 'CHECKED_OUT') return false;
       return isBookingOccupyingDate(b, todayStr);
@@ -72,7 +69,7 @@ const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthl
       });
     });
     return occupiedSuitSet.size;
-  }, [activeBookings, todayStr]);
+  }, [bookings, todayStr]);
 
   // Map of groupId -> primary bookingId to prevent multi-day double-counting of food/expenditure
   const primaryGroupMap = useMemo(() => {
@@ -139,9 +136,12 @@ const StatsCardsComponent: React.FC<StatsCardsProps> = ({ bookings, onOpenMonthl
 
     shortMap.forEach((dayBookings) => {
       const primary = dayBookings[0];
-      const hrs = extractStayHoursFromNotes(primary.notes) || (primary.stay_hours ? Number(primary.stay_hours) : 4);
+      const hrs =
+        extractStayHoursFromNotes(primary.notes) ||
+        (primary.stay_hours ? Number(primary.stay_hours) : 0) ||
+        calculateStayHours(primary.check_in_time, primary.check_out_time);
       totalShortHours += hrs;
-      totalShortRevenue += calculateBookingRent(primary);
+      totalShortRevenue += dayBookings.reduce((sum, item) => sum + calculateBookingRent(item), 0);
     });
 
     return {

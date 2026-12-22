@@ -3,7 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import { Booking } from '@/lib/types';
 import { SUITS } from '@/lib/constants';
-import { formatToISODate, formatToDisplayDate, formatToHindiDate } from '@/lib/dateUtils';
+import { formatToISODate, formatToDisplayDate, formatToHindiDate, getTodayIST } from '@/lib/dateUtils';
+import { copyTextSafely } from '@/lib/clipboard';
 import {
   isBookingOccupyingDate,
   isSuitAllocatedInBooking,
@@ -35,7 +36,7 @@ export const TodayActivityWidget: React.FC<TodayActivityWidgetProps> = ({
 }) => {
   const { language } = useLanguage();
   const [copiedLink, setCopiedLink] = useState(false);
-  const todayStr = formatToISODate(new Date());
+  const todayStr = getTodayIST();
 
   const { availableSuits } = useMemo(() => {
     const active = bookings.filter((b) => {
@@ -49,12 +50,14 @@ export const TodayActivityWidget: React.FC<TodayActivityWidgetProps> = ({
     return { availableSuits: avail };
   }, [bookings, todayStr]);
 
-  const handleCopyRequestLink = () => {
+  const handleCopyRequestLink = async () => {
     if (typeof window === 'undefined') return;
     const url = `${window.location.origin}/request`;
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
+    const ok = await copyTextSafely(url);
+    if (ok) {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
   };
 
   return (
@@ -107,7 +110,7 @@ export const TodayActivityWidget: React.FC<TodayActivityWidgetProps> = ({
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5 mr-1">
           <BedDouble className="w-3.5 h-3.5 text-emerald-600" />
-          <span>{language === 'hi' ? 'आज खाली सूट:' : 'Available Now:'}</span>
+          <span>{language === 'hi' ? 'आज खाली सुइट:' : 'Available Now:'}</span>
         </span>
         {availableSuits.length === 0 ? (
           <span className="text-xs font-bold text-rose-700 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">

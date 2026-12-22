@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   Building2, 
@@ -22,7 +22,7 @@ import {
   fetchServerBankBalance,
   saveServerBankBalance,
 } from '@/lib/bankBalance';
-import { formatToHindiDate, formatToDisplayDate } from '@/lib/dateUtils';
+import { formatToHindiDate, formatToDisplayDate, getTodayIST } from '@/lib/dateUtils';
 import { useLanguage } from '@/lib/languageContext';
 
 interface BankBalanceModalProps {
@@ -53,90 +53,123 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<'synced' | 'local_only' | 'checking'>('checking');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      const rec = getLocalBankBalance();
-      setBalanceRecord(rec);
-      setAmountInput(String(rec.current_balance || 0));
-      setAccountName(rec.account_name || '');
-      setAccountNumber(rec.account_number || '');
-      setAsOfDate(rec.as_of_date || new Date().toISOString().slice(0, 10));
-      setNotes(rec.notes || (isHindi ? 'पासबुक प्रविष्टि के अनुसार' : 'As per passbook entry'));
-      setHistoryList(getLocalBankBalanceHistory());
-      setSaveMessage(null);
-      setActiveTab('update');
-      setSyncStatus('checking');
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
-      // Fetch remote bank balance from Supabase database via API
-      fetchServerBankBalance().then((res) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    let isActive = true;
+    const todayStr = getTodayIST();
+    const rec = getLocalBankBalance();
+    setBalanceRecord(rec);
+    setAmountInput(String(rec.current_balance || 0));
+    setAccountName(rec.account_name || '');
+    setAccountNumber(rec.account_number || '');
+    setAsOfDate(rec.as_of_date || todayStr);
+    setNotes(rec.notes || (isHindi ? 'पासबुक प्रविष्टि के अनुसार' : 'As per passbook entry'));
+    setHistoryList(getLocalBankBalanceHistory());
+    setSaveMessage(null);
+    setErrorMsg(null);
+    setActiveTab(isOfficer ? 'history' : 'update');
+    setSyncStatus('checking');
+
+    // Fetch remote bank balance from Supabase database via API
+    fetchServerBankBalance()
+      .then((res) => {
+        if (!isActive) return;
         if (res && res.record) {
           setBalanceRecord(res.record);
           setAmountInput(String(res.record.current_balance || 0));
           setAccountName(res.record.account_name || '');
           setAccountNumber(res.record.account_number || '');
-          setAsOfDate(res.record.as_of_date || new Date().toISOString().slice(0, 10));
+          setAsOfDate(res.record.as_of_date || todayStr);
           setNotes(res.record.notes || (isHindi ? 'पासबुक प्रविष्टि के अनुसार' : 'As per passbook entry'));
           setHistoryList(getLocalBankBalanceHistory());
           setSyncStatus('synced');
         } else {
           setSyncStatus(res?.synced ? 'synced' : 'local_only');
         }
-      }).catch(() => {
-        setSyncStatus('local_only');
+      })
+      .catch(() => {
+        if (isActive) setSyncStatus('local_only');
       });
-    }
-  }, [isOpen, isHindi]);
+
+    return () => {
+      isActive = false;
+    };
+  }, [isOpen, isHindi, isOfficer]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSaving, onClose]);
 
   if (!isOpen) return null;
 
-  const parsedAmount = parseFloat(amountInput) || 0;
+  const parsedAmount = parseFloat(amountInput);
+  const displayAmount = Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSaving(true);
     setSaveMessage(null);
+    setErrorMsg(null);
 
+    if (!amountInput.trim() || !Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      setErrorMsg(
+        isHindi ? 'कृपया वैध गैर-ऋणात्मक बैंक बैलेंस राशि दर्ज करें।' : 'Please enter a valid non-negative bank balance amount.'
+      );
+      return;
+    }
+
+    setIsSaving(true);
     try {
       const updated: BankBalanceRecord = {
         ...balanceRecord,
         account_name: accountName.trim() || 'भारतीय स्टेट बैंक (SBI) - पुलिस ऑफिसर्स गेस्ट हाउस संचालन खाता',
         account_number: accountNumber.trim() || 'XXXX4589',
         current_balance: parsedAmount,
-        as_of_date: asOfDate || new Date().toISOString().slice(0, 10),
+        as_of_date: asOfDate || getTodayIST(),
         notes: notes.trim() || (isHindi ? 'पासबुक प्रविष्टि के अनुसार' : 'As per passbook entry'),
         updated_by: currentUser?.displayName || currentUser?.name || currentUser?.username || 'SSP Office',
       };
 
       // Save via server API and update local store
       const result = await saveServerBankBalance(updated);
-      setBalanceRecord(result.data || updated);
-      setHistoryList(getLocalBankBalanceHistory());
 
       if (result.synced) {
+        setBalanceRecord(result.data || updated);
+        setHistoryList(getLocalBankBalanceHistory());
         setSyncStatus('synced');
         setSaveMessage(isHindi ? 'क्लाउड सर्वर पर सफलतापूर्वक सिंक हो गया!' : 'Successfully synced to cloud database!');
-        setTimeout(() => {
+        closeTimerRef.current = setTimeout(() => {
           onClose();
         }, 800);
-      } else {
+      } else if (result.tableMissing) {
+        setBalanceRecord(result.data || updated);
+        setHistoryList(getLocalBankBalanceHistory());
         setSyncStatus('local_only');
-        if (result.tableMissing) {
-          setSaveMessage(
-            isHindi 
-              ? 'ब्राउज़र में सहेजा गया! (Supabase में pogh_bank_balance टेबल अभी बनाई जानी बाकी है)' 
-              : 'Saved in browser! (pogh_bank_balance table needs to be created in Supabase)'
-          );
-        } else {
-          setSaveMessage(
-            isHindi
-              ? `ब्राउज़र में सुरक्षित हुआ (${result.error || 'सर्वर सिंक लंबित'})`
-              : `Saved locally (${result.error || 'Server sync pending'})`
-          );
-        }
-        setTimeout(() => {
-          onClose();
-        }, 2200);
+        setSaveMessage(
+          isHindi
+            ? 'ब्राउज़र में सहेजा गया! (Supabase में pogh_bank_balance टेबल अभी बनाई जानी बाकी है)'
+            : 'Saved in browser! (pogh_bank_balance table needs to be created in Supabase)'
+        );
+      } else {
+        setErrorMsg(
+          result.error ||
+            (isHindi
+              ? 'सर्वर पर बैंक बैलेंस सहेजा नहीं जा सका। कृपया पुनः प्रयास करें।'
+              : 'Could not save bank balance to server. Please try again.')
+        );
       }
     } finally {
       setIsSaving(false);
@@ -145,12 +178,12 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => !isSaving && onClose()}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[92dvh]"
+        className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90dvh]"
       >
         
         {/* Header */}
@@ -256,7 +289,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 pb-safe">
           {activeTab === 'update' && !isOfficer ? (
             <form onSubmit={handleSave} className="space-y-4">
               {/* Amount Input */}
@@ -270,6 +303,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                   </div>
                   <input
                     type="number"
+                    min="0"
                     step="any"
                     required
                     value={amountInput}
@@ -281,7 +315,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                 <p className="text-[11px] text-slate-500 mt-1">
                   {isHindi ? 'शब्दों में अनुमानित: ' : 'Formatted: '}
                   <span className="font-semibold text-emerald-700 tabular-nums">
-                    ₹{parsedAmount.toLocaleString('en-IN')}
+                    ₹{displayAmount.toLocaleString('en-IN')}
                   </span>
                 </p>
               </div>
@@ -297,7 +331,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
                     placeholder="SBI - पुलिस ऑफिसर्स गेस्ट हाउस खाता"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-xs text-slate-900 transition"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-base sm:text-xs text-slate-900 transition"
                   />
                 </div>
 
@@ -310,7 +344,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                     value={accountNumber}
                     onChange={(e) => setAccountNumber(e.target.value)}
                     placeholder="XXXX4589"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-xs text-slate-900 font-mono transition"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-base sm:text-xs text-slate-900 font-mono transition"
                   />
                 </div>
               </div>
@@ -326,7 +360,7 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                     type="date"
                     value={asOfDate}
                     onChange={(e) => setAsOfDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-xs text-slate-900 transition"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-base sm:text-xs text-slate-900 transition"
                   />
                 </div>
 
@@ -340,10 +374,18 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="पासबुक प्रविष्टि के अनुसार"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-xs text-slate-900 transition"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 rounded-xl text-base sm:text-xs text-slate-900 transition"
                   />
                 </div>
               </div>
+
+              {/* Error banner */}
+              {errorMsg && (
+                <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-800 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-150">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
 
               {/* Save message / feedback banner */}
               {saveMessage && (
@@ -367,8 +409,9 @@ export const BankBalanceModal: React.FC<BankBalanceModalProps> = ({
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition"
+                  disabled={isSaving}
+                  onClick={() => !isSaving && onClose()}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition disabled:opacity-50"
                 >
                   {isHindi ? 'रद्द करें' : 'Cancel'}
                 </button>

@@ -1,5 +1,8 @@
 'use client';
 
+import { getTodayIST } from './dateUtils';
+import { getAuthToken } from './auth';
+
 export interface BankBalanceRecord {
   id?: string;
   account_name: string;
@@ -30,7 +33,7 @@ export const DEFAULT_BANK_BALANCE: BankBalanceRecord = {
   account_name: 'भारतीय स्टेट बैंक (SBI) - पुलिस ऑफिसर्स गेस्ट हाउस संचालन खाता',
   account_number: 'XXXX4589',
   current_balance: 0,
-  as_of_date: new Date().toISOString().slice(0, 10),
+  as_of_date: getTodayIST(),
   notes: 'पासबुक प्रविष्टि के अनुसार',
   updated_by: 'SSP Office Administrator',
   updated_at: new Date().toISOString(),
@@ -82,7 +85,7 @@ export function saveLocalBankBalance(record: BankBalanceRecord, skipHistoryAppen
         updated_by: record.updated_by || 'Admin',
         timestamp: updated.updated_at,
       };
-      const newHistory = [historyItem, ...history.slice(0, 19)]; // Keep latest 20
+      const newHistory = [historyItem, ...history.slice(0, 29)]; // Keep latest 30
       localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(newHistory));
     }
 
@@ -108,7 +111,7 @@ export function getLocalBankBalanceHistory(): BankBalanceHistoryItem[] {
 export async function fetchServerBankBalance(): Promise<{ record: BankBalanceRecord | null; synced: boolean; tableMissing?: boolean }> {
   if (typeof window === 'undefined') return { record: null, synced: false };
   try {
-    const token = localStorage.getItem('pogh_auth_token');
+    const token = getAuthToken();
     const res = await fetch('/api/bank-balance', {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -121,7 +124,7 @@ export async function fetchServerBankBalance(): Promise<{ record: BankBalanceRec
         account_name: data.data.account_name || DEFAULT_BANK_BALANCE.account_name,
         account_number: data.data.account_number || DEFAULT_BANK_BALANCE.account_number,
         current_balance: Number(data.data.current_balance) || 0,
-        as_of_date: data.data.as_of_date || new Date().toISOString().slice(0, 10),
+        as_of_date: data.data.as_of_date || getTodayIST(),
         notes: data.data.notes || DEFAULT_BANK_BALANCE.notes,
         updated_by: data.data.updated_by || 'Admin',
         updated_at: data.data.updated_at || new Date().toISOString(),
@@ -152,7 +155,7 @@ export async function saveServerBankBalance(record: BankBalanceRecord): Promise<
 }> {
   // 1. Synchronize with server and Supabase database first so errors are never masked
   try {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('pogh_auth_token') : null;
+    const token = getAuthToken();
     const res = await fetch('/api/bank-balance', {
       method: 'POST',
       headers: {
@@ -170,8 +173,12 @@ export async function saveServerBankBalance(record: BankBalanceRecord): Promise<
         id: SINGLETON_BANK_BALANCE_ID,
         updated_at: result.data?.updated_at || new Date().toISOString(),
       };
-      // Append single history entry cleanly once synced
-      saveLocalBankBalance(syncedRecord, false);
+      if (Array.isArray(result.history) && result.history.length > 0 && typeof window !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(result.history));
+        saveLocalBankBalance(syncedRecord, true);
+      } else {
+        saveLocalBankBalance(syncedRecord, false);
+      }
       return { success: true, synced: true, data: syncedRecord };
     }
 
@@ -190,12 +197,19 @@ export async function saveServerBankBalance(record: BankBalanceRecord): Promise<
       error: result.error || 'सर्वर पर सिंक नहीं हो सका',
     };
   } catch (err: any) {
-    // Offline fallback only when network request throws
-    saveLocalBankBalance(record, false);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      saveLocalBankBalance(record, false);
+      return {
+        success: true,
+        synced: false,
+        error: 'ऑफ़लाइन होने के कारण केवल इस डिवाइस पर अस्थायी रूप से सहेजा गया',
+      };
+    }
     return {
-      success: true,
+      success: false,
       synced: false,
-      error: err.message || 'नेटवर्क समस्या के कारण केवल लोकल स्तर पर सेव हुआ',
+      error: err.message || 'सर्वर से संपर्क नहीं हो सका। कृपया इंटरनेट जांचकर पुनः प्रयास करें।',
     };
   }
 }

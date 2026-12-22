@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/serverAuth';
 import { getServerSupabaseClient } from '@/lib/supabaseServer';
+import { getTodayIST } from '@/lib/dateUtils';
 
 const SINGLETON_BANK_BALANCE_ID = '00000000-0000-0000-0000-000000000001';
 const CONFIG_KEY_RECORD = 'pogh_bank_balance_record';
@@ -8,7 +9,7 @@ const CONFIG_KEY_HISTORY = 'pogh_bank_balance_history';
 
 export async function GET(req: NextRequest) {
   try {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, data: null, error: 'Unauthorized' },
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json(
         { success: false, synced: false, error: 'Unauthorized: कृपया पहले लॉगिन करें।' },
@@ -155,7 +156,7 @@ export async function POST(req: NextRequest) {
         'भारतीय स्टेट बैंक (SBI) - पुलिस ऑफिसर्स गेस्ट हाउस संचालन खाता',
       account_number: body.account_number || 'XXXX4589',
       current_balance: parsedBalance,
-      as_of_date: body.as_of_date || new Date().toISOString().slice(0, 10),
+      as_of_date: body.as_of_date || getTodayIST(),
       notes: body.notes || 'पासबुक प्रविष्टि के अनुसार',
       updated_by: updater,
       updated_at: new Date().toISOString(),
@@ -196,46 +197,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Update audit history list in cloud
-    try {
-      const { data: histData } = await client
-        .from('pogh_auth_config')
-        .select('value')
-        .eq('key', CONFIG_KEY_HISTORY)
-        .maybeSingle();
+      let historyItemList: any[] = [];
+      try {
+        const { data: histData } = await client
+          .from('pogh_auth_config')
+          .select('value')
+          .eq('key', CONFIG_KEY_HISTORY)
+          .maybeSingle();
 
-      let currentHist: any[] = [];
-      if (histData && histData.value) {
-        try {
-          currentHist = JSON.parse(histData.value);
-        } catch {}
+        let currentHist: any[] = [];
+        if (histData && histData.value) {
+          try {
+            currentHist = JSON.parse(histData.value);
+          } catch {}
+        }
+
+        const newHistoryItem = {
+          id: 'bb_hist_' + Date.now(),
+          amount: record.current_balance,
+          as_of_date: record.as_of_date,
+          notes: record.notes,
+          updated_by: record.updated_by,
+          timestamp: record.updated_at,
+        };
+
+        const updatedHist = [newHistoryItem, ...currentHist.slice(0, 29)];
+        historyItemList = updatedHist;
+
+        await client.from('pogh_auth_config').upsert({
+          key: CONFIG_KEY_HISTORY,
+          value: JSON.stringify(updatedHist),
+          updated_at: record.updated_at,
+        });
+      } catch (histErr) {
+        console.warn('Bank balance history save failed (non-critical):', histErr);
       }
 
-      const newHistoryItem = {
-        id: 'bb_hist_' + Date.now(),
-        amount: record.current_balance,
-        as_of_date: record.as_of_date,
-        notes: record.notes,
-        updated_by: record.updated_by,
-        timestamp: record.updated_at,
-      };
-
-      const updatedHist = [newHistoryItem, ...currentHist.slice(0, 29)]; // Retain latest 30 audit entries
-
-      await client.from('pogh_auth_config').upsert({
-        key: CONFIG_KEY_HISTORY,
-        value: JSON.stringify(updatedHist),
-        updated_at: record.updated_at,
+      return NextResponse.json({
+        success: true,
+        synced: true,
+        data: record,
+        history: historyItemList,
       });
-    } catch (histErr) {
-      console.warn('Bank balance history save failed (non-critical):', histErr);
-    }
-
-    return NextResponse.json({
-      success: true,
-      synced: true,
-      data: record,
-    });
   } catch (err: any) {
     console.error('POST /api/bank-balance error:', err);
     return NextResponse.json(

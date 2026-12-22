@@ -11,7 +11,6 @@ export interface AuthUser {
 }
 
 const PWD_SALT = 'pogh_up_police_ayodhya_2026_salt';
-const SESSION_SECRET = 'pogh_session_sig_up_police_2026';
 const MAX_SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 Hours
 
 export function hashPassword(plain: string): string {
@@ -21,21 +20,21 @@ export function hashPassword(plain: string): string {
 export const PRESET_ACCOUNTS = [
   {
     username: 'admin',
-    passwordHash: hashPassword('admin@pogh2026'),
+    passwordHash: 'db37abe1221423a10ae9b9f8eefd5424caa037fcc9172dea509b31d78d321107',
     displayName: 'SSP Office',
     role: 'admin' as UserRole,
     badgeTitle: 'प्रशासनिक नियंत्रण (Full Control)',
   },
   {
     username: 'operator',
-    passwordHash: hashPassword('operator@2026'),
+    passwordHash: '67ecc605e872816a0fc05a868fe007a63d7d7f3ef2696c486fa7121fe0dc2154',
     displayName: 'Guest House Operator',
     role: 'operator' as UserRole,
     badgeTitle: 'काउंटर ऑपरेटर (Collection & Billing)',
   },
   {
     username: 'officer',
-    passwordHash: hashPassword('officer@2026'),
+    passwordHash: 'd0fd90f7d16d0f5489d04cec359372db42194f39df37bc8af26cf8cc1091f4d9',
     displayName: 'Duty Officer',
     role: 'officer' as UserRole,
     badgeTitle: 'अधिकारी दृश्य (Reports & Occupancy Only)',
@@ -45,6 +44,17 @@ export const PRESET_ACCOUNTS = [
 const AUTH_STORAGE_KEY_V2 = 'pogh_session_v2';
 const LEGACY_AUTH_STORAGE_KEY = 'pogh_current_user';
 const CUSTOM_CREDS_KEY = 'pogh_custom_credentials';
+const DEVICE_SALT_KEY = 'pogh_client_integrity';
+
+function getClientIntegrityKey(): string {
+  if (typeof window === 'undefined') return 'ssr';
+  let existing = localStorage.getItem(DEVICE_SALT_KEY);
+  if (!existing) {
+    existing = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(DEVICE_SALT_KEY, existing);
+  }
+  return existing;
+}
 
 interface StoredSession {
   user: AuthUser;
@@ -53,7 +63,7 @@ interface StoredSession {
 }
 
 function computeSessionSig(user: AuthUser, issuedAt: number): string {
-  return sha256(`${user.id}:${user.username}:${user.role}:${issuedAt}:${SESSION_SECRET}`);
+  return sha256(`${user.id}:${user.username}:${user.role}:${issuedAt}:${getClientIntegrityKey()}`);
 }
 
 export function getLoggedInUser(): AuthUser | null {
@@ -169,12 +179,29 @@ export function setLoggedInUser(user: AuthUser | null, token?: string) {
   }
 }
 
-export function logoutUser() {
+export function clearSensitiveCaches() {
+  if (typeof window === 'undefined') return;
+  const cacheKeys = [
+    'pogh_bookings_cache',
+    'pogh_booking_requests_cache',
+    'pogh_bank_balance_record',
+    'pogh_bank_balance_history',
+    'pogh_activity_logs',
+  ];
+  cacheKeys.forEach((key) => {
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  });
+}
+
+export async function logoutUser(): Promise<void> {
   setLoggedInUser(null);
   setAuthToken(null);
+  clearSensitiveCaches();
   if (typeof window !== 'undefined') {
     try {
-      fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      await fetch('/api/auth/logout', { method: 'POST', keepalive: true });
     } catch {}
   }
 }

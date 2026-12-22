@@ -4,19 +4,69 @@ interface ExportPDFOptions {
   orientation?: 'portrait' | 'landscape';
 }
 
+function isAppleTouchDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function isStandalonePWA(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    (window.navigator as any).standalone === true ||
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+  );
+}
+
+async function deliverGeneratedPDF(pdf: any, safeFilename: string): Promise<void> {
+  const isIOS = isAppleTouchDevice();
+  const isStandalone = isStandalonePWA();
+
+  if (isIOS || isStandalone) {
+    const blob: Blob = pdf.output('blob');
+    // Prefer native Share Sheet on iOS / Home Screen standalone PWA (allows 1-tap Save to Files, WhatsApp, Print)
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+      try {
+        const file = new File([blob], safeFilename, { type: 'application/pdf' });
+        const canShareFiles = typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+        if (canShareFiles) {
+          await navigator.share({
+            files: [file],
+            title: safeFilename,
+          });
+          return;
+        }
+      } catch (shareErr: any) {
+        if (shareErr?.name === 'AbortError') return; // User intentionally closed Share Sheet
+      }
+    }
+
+    if (!isStandalone && typeof window !== 'undefined') {
+      const blobUrl = URL.createObjectURL(blob);
+      const win = window.open(blobUrl, '_blank', 'noopener');
+      if (win) {
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        return;
+      }
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+
+  pdf.save(safeFilename);
+}
+
 /**
  * Downloads a DOM element as a high-quality, full-page A4 PDF.
- * Specifically engineered to prevent mobile viewport clipping,
- * mobile scroll cutoffs, and multi-page overflow.
- * Libraries (jsPDF, html2canvas) are dynamically loaded on-demand
- * to keep the initial page bundle lightweight and fast.
+ * Engineered to prevent iOS/WebKit canvas limits, Devanagari letter-spacing breaks,
+ * mobile scroll cutoffs, and multi-page header/row slicing.
  */
 export async function downloadElementAsPDF({
   element,
   filename,
   orientation = 'portrait',
 }: ExportPDFOptions): Promise<void> {
-  // Dynamically load heavy libraries only when export is requested
   const [html2canvasModule, jsPDFModule] = await Promise.all([
     import('html2canvas'),
     import('jspdf'),
@@ -25,10 +75,8 @@ export async function downloadElementAsPDF({
   const jsPDF = jsPDFModule.default;
 
   const isLandscape = orientation === 'landscape';
-  // Standard A4 width at 96 DPI: 794px portrait, 1123px landscape
   const standardA4WidthPx = isLandscape ? 1123 : 794;
 
-  // 1. Create a detached off-screen container with fixed desktop A4 dimensions.
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-99999px';
@@ -41,8 +89,8 @@ export async function downloadElementAsPDF({
   container.style.overflow = 'visible';
   container.style.boxSizing = 'border-box';
   container.style.pointerEvents = 'none';
+  container.style.letterSpacing = 'normal';
 
-  // 2. Clone the element and guarantee it is 100% visible and measurable
   const clone = element.cloneNode(true) as HTMLElement;
   clone.classList.remove('hidden');
   clone.style.position = 'static';
@@ -57,6 +105,7 @@ export async function downloadElementAsPDF({
   clone.style.maxWidth = `${standardA4WidthPx}px`;
   clone.style.margin = '0';
   clone.style.boxShadow = 'none';
+  clone.style.letterSpacing = 'normal';
   if (clone.id !== 'printable-receipt') {
     clone.style.border = 'none';
   }
@@ -64,19 +113,24 @@ export async function downloadElementAsPDF({
   clone.style.height = 'auto';
   clone.style.overflow = 'visible';
   clone.style.transform = 'none';
+
   if (typeof window !== 'undefined') {
     const hindiEl = document.querySelector('.font-hindi');
-    if (hindiEl) {
-      clone.style.fontFamily = window.getComputedStyle(hindiEl).fontFamily;
-    }
+    const resolvedHindiFont = hindiEl
+      ? window.getComputedStyle(hindiEl).fontFamily
+      : `'Noto Sans Devanagari', 'Mukta', 'Nirmala UI', 'Mangal', sans-serif`;
+    clone.style.fontFamily = resolvedHindiFont;
   }
 
-  // Ensure box-sizing border-box across all descendants
+  // Normalize box-sizing and neutralize non-zero letter-spacing on non-mono descendants so Devanagari matras never detach
   clone.querySelectorAll('*').forEach((el) => {
-    (el as HTMLElement).style.boxSizing = 'border-box';
+    const htmlEl = el as HTMLElement;
+    htmlEl.style.boxSizing = 'border-box';
+    if (!htmlEl.classList.contains('font-mono')) {
+      htmlEl.style.letterSpacing = '0px';
+    }
   });
 
-  // Unhide print-only blocks cleanly without breaking flex/grid layout rules
   clone.querySelectorAll('.print\\:block').forEach((el) => {
     el.classList.remove('hidden');
     (el as HTMLElement).style.display = 'block';
@@ -87,17 +141,13 @@ export async function downloadElementAsPDF({
   document.body.appendChild(container);
 
   try {
-    // Wait for fonts to be ready
     if (typeof document !== 'undefined' && (document as any).fonts && (document as any).fonts.ready) {
       try {
         await (document as any).fonts.ready;
-      } catch (e) {
-        // Fallback
-      }
+      } catch {}
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Strip borders or filters from images
     clone.querySelectorAll('img').forEach((img) => {
       img.style.border = 'none';
       img.style.outline = 'none';
@@ -105,7 +155,6 @@ export async function downloadElementAsPDF({
       img.style.filter = 'none';
     });
 
-    // Wait for embedded images with safety timeout so PDF export never hangs
     const images = Array.from(clone.querySelectorAll('img'));
     await Promise.all(
       images.map((img) => {
@@ -119,8 +168,12 @@ export async function downloadElementAsPDF({
     );
 
     const renderHeight = Math.max(clone.scrollHeight, clone.offsetHeight, 600);
-    // Dynamically adjust capture scale on very tall All-Months statements to stay within mobile canvas limits
-    const captureScale = renderHeight > 3500 ? 1.35 : 2;
+    // Cap canvas area well below iOS Safari WebKit ~16.77M px ceiling so large reports never turn blank white
+    const maxCanvasArea = 12_000_000;
+    const areaScale = Math.sqrt(maxCanvasArea / Math.max(1, standardA4WidthPx * renderHeight));
+    const dimScale = Math.min(4096 / standardA4WidthPx, 12000 / renderHeight);
+    const captureScale = Math.max(0.7, Math.min(2, areaScale, dimScale));
+
     const canvas = await html2canvas(clone, {
       scale: captureScale,
       useCORS: true,
@@ -128,7 +181,7 @@ export async function downloadElementAsPDF({
       backgroundColor: '#FFFFFF',
       width: standardA4WidthPx,
       height: renderHeight,
-      windowWidth: standardA4WidthPx + 100,
+      windowWidth: standardA4WidthPx,
       windowHeight: Math.max(1200, renderHeight + 100),
       scrollX: 0,
       scrollY: 0,
@@ -136,7 +189,6 @@ export async function downloadElementAsPDF({
       y: 0,
     });
 
-    // 4. Multi-page capable A4 PDF generation with smart row-safe page breaking
     const pdf = new jsPDF({
       orientation: isLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
@@ -145,7 +197,7 @@ export async function downloadElementAsPDF({
 
     const pdfPageWidth = isLandscape ? 297 : 210;
     const pdfPageHeight = isLandscape ? 210 : 297;
-    const margin = 8; // 8mm margin
+    const margin = 8;
     const maxUsableWidth = pdfPageWidth - margin * 2;
     const maxUsableHeight = pdfPageHeight - margin * 2;
 
@@ -153,10 +205,10 @@ export async function downloadElementAsPDF({
     const nominalPageHeightPx = standardA4WidthPx * pageRatio;
     const scale = canvas.width / standardA4WidthPx;
 
-    // Collect safe DOM split points excluding rowSpan child rows and nested pdf blocks
+    // Exclude thead rows so 2-row table headers never get split between rows
     const cloneRect = clone.getBoundingClientRect();
     const candidateElements = Array.from(
-      clone.querySelectorAll('tr:not([data-no-break]), .page-break, [data-pdf-block]')
+      clone.querySelectorAll('tbody tr:not([data-no-break]), tr.pdf-row:not([data-no-break]), .page-break, [data-pdf-block]')
     );
     const safeDomBreakPoints: number[] = [];
     candidateElements.forEach((el) => {
@@ -173,7 +225,6 @@ export async function downloadElementAsPDF({
 
     const totalDomHeight = Math.max(clone.scrollHeight, clone.offsetHeight);
 
-    // If total content fits on a single page (or within 10% on compact single docs), scale cleanly without bottom clipping
     if (totalDomHeight <= nominalPageHeightPx) {
       const imgWidth = maxUsableWidth;
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
@@ -186,20 +237,19 @@ export async function downloadElementAsPDF({
       const xOffset = margin + (maxUsableWidth - drawWidth) / 2;
       pdf.addImage(canvas.toDataURL('image/png'), 'PNG', xOffset, margin, drawWidth, drawHeight, undefined, 'FAST');
     } else {
-      // Multi-page document: slice page-by-page at safe row boundaries (never cut through a row)
       let currentDomY = 0;
       let pageIndex = 0;
 
       while (currentDomY < totalDomHeight) {
+        if (totalDomHeight - currentDomY < 10) break; // Avoid trailing blank whitespace page
         const targetDomY = currentDomY + nominalPageHeightPx;
         let breakDomY = totalDomHeight;
 
         if (targetDomY < totalDomHeight) {
-          // Look for the largest safe break point before targetDomY
           let chosenBreak = -1;
           for (let i = safeDomBreakPoints.length - 1; i >= 0; i--) {
             const pt = safeDomBreakPoints[i];
-            if (pt <= targetDomY && pt > currentDomY + nominalPageHeightPx * 0.55) {
+            if (pt <= targetDomY && pt > currentDomY + nominalPageHeightPx * 0.25) {
               chosenBreak = pt;
               break;
             }
@@ -211,7 +261,6 @@ export async function downloadElementAsPDF({
         const sliceEndCanvasY = Math.min(canvas.height, Math.round(breakDomY * scale));
         const sliceHeightCanvas = Math.max(1, sliceEndCanvasY - sliceStartCanvasY);
 
-        // Render this slice onto an isolated page canvas
         const pageCanvas = document.createElement('canvas');
         pageCanvas.width = canvas.width;
         pageCanvas.height = sliceHeightCanvas;
@@ -246,7 +295,7 @@ export async function downloadElementAsPDF({
     }
 
     const safeFilename = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
-    pdf.save(safeFilename);
+    await deliverGeneratedPDF(pdf, safeFilename);
   } finally {
     if (document.body.contains(container)) {
       document.body.removeChild(container);
@@ -254,18 +303,12 @@ export async function downloadElementAsPDF({
   }
 }
 
-/**
- * Sanitizes an HTML element for print rendering by stripping
- * script tags, iframes, and inline event handlers to prevent XSS.
- */
 function sanitizeHtmlForPrint(source: HTMLElement): string {
   const clone = source.cloneNode(true) as HTMLElement;
 
-  // 1. Remove dangerous executable tags
   const dangerousTags = clone.querySelectorAll('script, iframe, object, embed');
   dangerousTags.forEach((el) => el.remove());
 
-  // 2. Strip all inline event handlers (e.g. onclick, onload, onerror)
   const allElements = clone.querySelectorAll('*');
   allElements.forEach((el) => {
     const attrNames = el.getAttributeNames();
@@ -281,10 +324,29 @@ function sanitizeHtmlForPrint(source: HTMLElement): string {
   return clone.innerHTML;
 }
 
+function fallbackIsolatedWindowPrint(element: HTMLElement): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const host = document.createElement('div');
+  host.className = 'print-isolated';
+  host.innerHTML = sanitizeHtmlForPrint(element);
+  document.body.classList.add('has-print-isolated');
+  document.body.appendChild(host);
+
+  const cleanup = () => {
+    document.body.classList.remove('has-print-isolated');
+    if (document.body.contains(host)) {
+      document.body.removeChild(host);
+    }
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  setTimeout(cleanup, 10000);
+}
+
 /**
  * Prints a document element directly via an isolated iframe.
- * Prevents the main application DOM (RoomMatrix, BookingsTable)
- * from inflating the document height and creating repeated duplicate pages.
+ * On touch phones / iPads (where hidden iframe printing is blocked), exports via mobile PDF share/download flow.
  */
 export function printDocumentDirectly(
   element: HTMLElement,
@@ -292,11 +354,11 @@ export function printDocumentDirectly(
   isMultiPage = false,
   orientation: 'portrait' | 'landscape' = 'portrait'
 ): void {
-  // Mobile browsers block hidden iframe print; check touch device/UA rather than desktop window width
   const isTouchMobile =
     typeof window !== 'undefined' &&
     (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 768));
+      isAppleTouchDevice() ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 1024));
 
   if (isTouchMobile) {
     const safeTitle = title.replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, '_');
@@ -305,8 +367,8 @@ export function printDocumentDirectly(
       filename: `${safeTitle}.pdf`,
       orientation,
     }).catch((err) => {
-      console.warn('Mobile direct PDF download failed, falling back to window.print', err);
-      window.print();
+      console.warn('Mobile direct PDF export failed, falling back to isolated window.print', err);
+      fallbackIsolatedWindowPrint(element);
     });
     return;
   }
@@ -327,11 +389,10 @@ export function printDocumentDirectly(
     if (document.body.contains(iframe)) {
       document.body.removeChild(iframe);
     }
-    window.print();
+    fallbackIsolatedWindowPrint(element);
     return;
   }
 
-  // Extract all existing styles to preserve fonts, Tailwind utilities, and colors
   const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'));
   let stylesHtml = '';
   styles.forEach((style) => {
@@ -381,6 +442,7 @@ export function printDocumentDirectly(
             print-color-adjust: exact !important;
             color-adjust: exact !important;
             box-sizing: border-box;
+            letter-spacing: 0px !important;
             -webkit-font-smoothing: antialiased !important;
             -moz-osx-font-smoothing: grayscale !important;
             text-rendering: optimizeLegibility !important;
@@ -389,7 +451,7 @@ export function printDocumentDirectly(
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
-            font-family: 'Mukta', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif !important;
+            font-family: 'Noto Sans Devanagari', 'Mukta', 'Nirmala UI', 'Mangal', 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif !important;
             height: auto !important;
             overflow: visible !important;
             color: #000000 !important;
@@ -449,9 +511,9 @@ export function printDocumentDirectly(
         iframe.contentWindow.print();
       }
     } catch (e) {
-      console.warn('Iframe print failed, falling back to window.print()', e);
+      console.warn('Iframe print failed, falling back to isolated window.print()', e);
       cleanup();
-      window.print();
+      fallbackIsolatedWindowPrint(element);
       return;
     }
     setTimeout(cleanup, 15000);

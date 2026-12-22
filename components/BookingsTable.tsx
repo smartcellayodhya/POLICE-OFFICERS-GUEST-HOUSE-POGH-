@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import { Booking, BookingStatus } from '@/lib/types';
-import { formatToDisplayDate, calculateStayNights, formatToISODate, formatToHindiDate } from '@/lib/dateUtils';
+import { formatToDisplayDate, calculateStayNights, formatToISODate, formatToHindiDate, getTodayIST } from '@/lib/dateUtils';
 import { getWhatsAppUrl } from '@/lib/whatsapp';
 import {
   extractGroupIdFromNotes,
@@ -56,6 +56,7 @@ interface BookingsTableProps {
   isAdmin: boolean;
   isOperator?: boolean;
   initialStayTypeFilter?: 'ALL' | 'STANDARD' | 'HOURLY';
+  initialSearchTerm?: string;
   filterTriggerKey?: number;
   onOpenLetter: (booking: Booking) => void;
   onOpenReceipt: (booking: Booking) => void;
@@ -100,6 +101,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   isAdmin,
   isOperator = false,
   initialStayTypeFilter = 'ALL',
+  initialSearchTerm = '',
   filterTriggerKey = 0,
   onOpenLetter,
   onOpenReceipt,
@@ -109,7 +111,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   onUpdateStatus,
 }) => {
   const { language, t } = useLanguage();
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearchTerm);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [stayTypeFilter, setStayTypeFilter] = useState<'ALL' | 'STANDARD' | 'HOURLY'>(initialStayTypeFilter);
   const [referenceFilter, setReferenceFilter] = useState('ALL');
@@ -118,6 +120,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   const [toDate, setToDate] = useState('');
   const [visibleLimit, setVisibleLimit] = useState<number>(30);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [lifecycleSubmitting, setLifecycleSubmitting] = useState(false);
   const [lifecycleModal, setLifecycleModal] = useState<{
     stay: GroupedStay;
     action: 'CHECK_IN' | 'CHECK_OUT';
@@ -131,17 +134,27 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
     if (filterTriggerKey > 0) {
       setStayTypeFilter(initialStayTypeFilter);
       setStatusFilter('ALL');
+      setSearchTerm(initialSearchTerm || '');
     }
-  }, [filterTriggerKey, initialStayTypeFilter]);
+  }, [filterTriggerKey, initialStayTypeFilter, initialSearchTerm]);
 
-  // Auto-expand when searching, and restore default page size when search is cleared
+  // Auto-expand when searching, and restore default page size when filters change
   useEffect(() => {
     if (deferredSearch.trim()) {
       setVisibleLimit(100);
     } else {
       setVisibleLimit(30);
     }
-  }, [deferredSearch]);
+  }, [deferredSearch, statusFilter, stayTypeFilter, referenceFilter, suitFilter, fromDate, toDate]);
+
+  useEffect(() => {
+    if (!lifecycleModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !lifecycleSubmitting) setLifecycleModal(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lifecycleModal, lifecycleSubmitting]);
 
   // Close card action menu when clicking outside - attached only when a menu is open
   useEffect(() => {
@@ -380,7 +393,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
   const handleLifecycleClick = (stay: GroupedStay) => {
     if (!isAdmin && !isOperator) return;
     const current = stay.status;
-    const todayStr = formatToISODate(new Date());
+    const todayStr = getTodayIST();
 
     if (current === 'CONFIRMED' || !current) {
       setLifecycleModal({
@@ -407,39 +420,54 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
           : `Warning: Do you want to reactivate the checked-out booking (${stay.groupId}) for ${stay.guestName}?\n\n(This will re-occupy the room)`
       );
       if (confirmReset) {
-        onUpdateStatus(stay.primaryBooking, 'CONFIRMED', true);
+        onUpdateStatus(stay.primaryBooking, 'CONFIRMED', true).catch(() => {});
       }
     }
   };
 
   const handleConfirmLifecycleModal = async (openCollectionAfter: boolean = false) => {
-    if (!lifecycleModal) return;
+    if (!lifecycleModal || lifecycleSubmitting) return;
     const { stay, action, date, time, applyAll } = lifecycleModal;
     const isCheckIn = action === 'CHECK_IN';
     const newStatus: BookingStatus = isCheckIn ? 'CHECKED_IN' : 'CHECKED_OUT';
 
+    const validCheckInDate = isCheckIn
+      ? date
+      : stay.checkInDate && date && stay.checkInDate > date
+      ? date
+      : stay.checkInDate;
+
     const updatedNotes = updateNotesWithDatesAndTimes(stay.primaryBooking.notes, {
-      ...(isCheckIn ? { checkInDate: date, checkInTime: time } : { checkOutDate: date, checkOutTime: time }),
+      ...(isCheckIn
+        ? { checkInDate: date, checkInTime: time }
+        : { checkInDate: validCheckInDate, checkOutDate: date, checkOutTime: time }),
     });
 
-    await onUpdateStatus(
-      stay.primaryBooking,
-      newStatus,
-      applyAll,
-      {
-        ...(isCheckIn ? { check_in_time: time } : { check_out_time: time }),
-        notes: updatedNotes,
-      }
-    );
+    setLifecycleSubmitting(true);
+    try {
+      await onUpdateStatus(
+        stay.primaryBooking,
+        newStatus,
+        applyAll,
+        {
+          ...(isCheckIn ? { check_in_time: time } : { check_out_time: time }),
+          notes: updatedNotes,
+        }
+      );
 
-    setLifecycleModal(null);
-    if (!isCheckIn && openCollectionAfter && onOpenRecordCollection) {
-      onOpenRecordCollection({
-        ...stay.primaryBooking,
-        status: 'CHECKED_OUT',
-        check_out_time: time,
-        notes: updatedNotes,
-      });
+      setLifecycleModal(null);
+      if (!isCheckIn && openCollectionAfter && onOpenRecordCollection) {
+        onOpenRecordCollection({
+          ...stay.primaryBooking,
+          status: 'CHECKED_OUT',
+          check_out_time: time,
+          notes: updatedNotes,
+        });
+      }
+    } catch {
+      // Alert already shown by parent handler; preserve modal so user can retry
+    } finally {
+      setLifecycleSubmitting(false);
     }
   };
 
@@ -516,7 +544,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={language === 'hi' ? 'पुरानी बुकिंग, नाम, मोबाइल, ref...' : 'Search past bookings, name, phone...'}
-              className="w-full pl-8 pr-8 py-2 sm:py-1.5 text-xs rounded-xl bg-slate-800 text-white placeholder-slate-400 border border-slate-700 focus:border-amber-400 focus:ring-1 focus:ring-amber-400 outline-none transition"
+              className="w-full pl-8 pr-8 py-2 sm:py-1.5 text-base sm:text-xs rounded-xl bg-slate-800 text-white placeholder-slate-400 border border-slate-700 focus:border-amber-400 focus:ring-1 focus:ring-amber-400 outline-none transition"
             />
             {searchTerm && (
               <button
@@ -583,7 +611,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             <select
               value={referenceFilter}
               onChange={(e) => setReferenceFilter(e.target.value)}
-              className="outline-none text-slate-800 text-xs bg-transparent cursor-pointer font-medium"
+              className="outline-none text-slate-800 text-base sm:text-xs bg-transparent cursor-pointer font-medium"
             >
               <option value="ALL">{language === 'hi' ? 'सभी संदर्भ' : 'All References'}</option>
               {REFERENCES.map((r) => (
@@ -598,9 +626,9 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             <select
               value={suitFilter}
               onChange={(e) => setSuitFilter(e.target.value)}
-              className="outline-none text-slate-800 text-xs bg-transparent cursor-pointer font-medium"
+              className="outline-none text-slate-800 text-base sm:text-xs bg-transparent cursor-pointer font-medium"
             >
-              <option value="ALL">{language === 'hi' ? 'सभी सूट' : 'All Suites'}</option>
+              <option value="ALL">{language === 'hi' ? 'सभी सुइट' : 'All Suites'}</option>
               {SUITS.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
@@ -613,7 +641,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             <select
               value={stayTypeFilter}
               onChange={(e) => setStayTypeFilter(e.target.value as any)}
-              className="outline-none text-slate-800 text-xs bg-transparent cursor-pointer font-medium"
+              className="outline-none text-slate-800 text-base sm:text-xs bg-transparent cursor-pointer font-medium"
             >
               <option value="ALL">{language === 'hi' ? 'सभी प्रकार' : 'All Types'}</option>
               <option value="STANDARD">{language === 'hi' ? 'पूर्ण दिवस / रात्रि' : 'Full Day / Overnight'}</option>
@@ -628,7 +656,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="text-[11px] text-slate-800 bg-transparent outline-none font-mono"
+              className="text-base sm:text-[11px] text-slate-800 bg-transparent outline-none font-mono"
               aria-label="From Date"
             />
           </div>
@@ -638,7 +666,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="text-[11px] text-slate-800 bg-transparent outline-none font-mono"
+              className="text-base sm:text-[11px] text-slate-800 bg-transparent outline-none font-mono"
               aria-label="To Date"
             />
           </div>
@@ -1052,12 +1080,12 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
       {/* Interactive Lifecycle Modal: Check-In / Check-Out with Date & Time Selection */}
       {lifecycleModal && (
         <div 
-          onClick={() => setLifecycleModal(null)}
-          className="fixed inset-0 z-50 p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center animate-in fade-in duration-150"
+          onClick={() => !lifecycleSubmitting && setLifecycleModal(null)}
+          className="fixed inset-0 z-50 p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center animate-in fade-in duration-150"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden flex flex-col animate-in zoom-in-95 duration-150"
+            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh] animate-in zoom-in-95 duration-150"
           >
             {/* Header */}
             <div className={`px-5 py-3.5 text-white flex items-center justify-between border-b ${
@@ -1082,8 +1110,10 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setLifecycleModal(null)}
-                className="w-8 h-8 rounded-lg hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+                disabled={lifecycleSubmitting}
+                onClick={() => !lifecycleSubmitting && setLifecycleModal(null)}
+                aria-label={language === 'hi' ? 'बंद करें' : 'Close'}
+                className="w-8 h-8 rounded-lg hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1106,7 +1136,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             </div>
 
             {/* Form Fields: Date & Time */}
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-4 overflow-y-auto">
               {/* Date Input */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
@@ -1119,7 +1149,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
                   type="date"
                   value={lifecycleModal.date}
                   onChange={(e) => setLifecycleModal({ ...lifecycleModal, date: e.target.value })}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white font-medium"
+                  className="w-full px-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 bg-white font-medium"
                 />
               </div>
 
@@ -1145,7 +1175,7 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
                   value={lifecycleModal.time}
                   onChange={(e) => setLifecycleModal({ ...lifecycleModal, time: e.target.value })}
                   placeholder="12:00 PM"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white font-mono font-medium"
+                  className="w-full px-3 py-2 text-base sm:text-sm rounded-lg border border-slate-300 bg-white font-mono font-medium"
                 />
                 <div className="flex items-center gap-1.5 mt-1.5">
                   {['10:00 AM', '12:00 PM', '02:00 PM', '06:00 PM'].map((tVal) => (
@@ -1182,19 +1212,21 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
             </div>
 
             {/* Modal Actions */}
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 pb-safe">
               <button
                 type="button"
-                onClick={() => setLifecycleModal(null)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                disabled={lifecycleSubmitting}
+                onClick={() => !lifecycleSubmitting && setLifecycleModal(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 rounded-lg transition cursor-pointer disabled:opacity-50"
               >
                 {language === 'hi' ? 'रद्द करें' : 'Cancel'}
               </button>
               {lifecycleModal.action === 'CHECK_OUT' && (isAdmin || isOperator) && onOpenRecordCollection && (
                 <button
                   type="button"
+                  disabled={lifecycleSubmitting}
                   onClick={() => handleConfirmLifecycleModal(true)}
-                  className="px-4 py-2 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 transition shadow-xs cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <IndianRupee className="w-3.5 h-3.5" />
                   <span>{language === 'hi' ? 'चेक-आउट + कलेक्शन खोलें' : 'Check-Out & Collect'}</span>
@@ -1202,8 +1234,9 @@ export const BookingsTable: React.FC<BookingsTableProps> = ({
               )}
               <button
                 type="button"
+                disabled={lifecycleSubmitting}
                 onClick={() => handleConfirmLifecycleModal(false)}
-                className={`px-4 py-2 text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center gap-1.5 ${
+                className={`px-4 py-2 text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 ${
                   lifecycleModal.action === 'CHECK_IN'
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                     : 'bg-slate-900 hover:bg-slate-800 text-white'

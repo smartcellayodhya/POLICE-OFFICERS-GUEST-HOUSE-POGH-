@@ -97,9 +97,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
-      if (res.ok && data.success && data.user) {
+      if (res.ok && data?.success && data?.user) {
         // Reset brute-force counter on successful login
         try {
           localStorage.removeItem('pogh_login_failed_attempts');
@@ -113,15 +113,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
       }
 
       if (!res.ok) {
-        handleFailedAttempt(data.error);
+        handleFailedAttempt(data?.error);
         setLoading(false);
         return;
       }
     } catch (err) {
-      console.warn('Server login failed or offline, falling back to local auth engine:', err);
+      const isNetworkOffline =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        err instanceof TypeError;
+      if (!isNetworkOffline) {
+        handleFailedAttempt(
+          language === 'hi'
+            ? 'लॉगिन सर्वर प्रतिक्रिया देने में असमर्थ है। कृपया पुनः प्रयास करें।'
+            : 'Authentication service failed to respond. Please retry.'
+        );
+        setLoading(false);
+        return;
+      }
+      console.warn('Network offline during login, falling back to offline verifier:', err);
     }
 
-    // 2. Offline / local fallback
+    // 2. Offline-only fallback
     setTimeout(() => {
       const user = authenticate(username, password);
       if (user) {
@@ -252,7 +264,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={language === 'hi' ? 'उपयोगकर्ता नाम दर्ज करें' : 'Enter username'}
-              className="w-full px-4 py-2.5 text-sm bg-slate-950/90 text-white placeholder-slate-500 rounded-xl border border-slate-700 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none transition disabled:opacity-40 disabled:cursor-not-allowed"
+              className="w-full px-4 py-2.5 text-base sm:text-sm bg-slate-950/90 text-white placeholder-slate-500 rounded-xl border border-slate-700 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none transition disabled:opacity-40 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -270,11 +282,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, logoutReas
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={language === 'hi' ? 'पासवर्ड दर्ज करें' : 'Enter password'}
-                className="w-full pl-4 pr-11 py-2.5 text-sm bg-slate-950/90 text-white placeholder-slate-500 rounded-xl border border-slate-700 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none transition disabled:opacity-40 disabled:cursor-not-allowed"
+                className="w-full pl-4 pr-11 py-2.5 text-base sm:text-sm bg-slate-950/90 text-white placeholder-slate-500 rounded-xl border border-slate-700 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none transition disabled:opacity-40 disabled:cursor-not-allowed"
               />
               <button
                 type="button"
                 disabled={lockoutSecondsLeft > 0}
+                aria-label={showPassword ? (language === 'hi' ? 'पासवर्ड छुपाएं' : 'Hide password') : (language === 'hi' ? 'पासवर्ड देखें' : 'Show password')}
                 onClick={() => setShowPassword(!showPassword)}
                 title={showPassword ? (language === 'hi' ? 'पासवर्ड छुपाएं' : 'Hide password') : (language === 'hi' ? 'पासवर्ड देखें' : 'Show password')}
                 className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition disabled:opacity-40"
